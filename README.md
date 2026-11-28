@@ -102,9 +102,34 @@ sh cia/build_cia.sh           # -> fear_map.cia (optional)
 
 ## 3. Install
 
+### Install the CIA with FBI over Wi-Fi (QR code)
+
+The QR code is generated on your PC at install time. **It is not a permanent QR image in this README**: it contains your PC's local network address, and the PC must keep serving the CIA while the 3DS downloads it.
+
+1. Build the CIA first (see [Build](#2-build)), so `fear_map.cia` exists in the repository's root folder.
+2. On your PC, open PowerShell or Command Prompt in the repository folder and install the QR-code dependency once:
+
+   ```bat
+   py -m pip install "qrcode[pil]"
+   ```
+
+3. Start the local CIA server:
+
+   ```bat
+   py cia\\serve_cia.py fear_map.cia
+   ```
+
+4. The script creates and opens `fbi_qr.png`. Keep the terminal window open.
+5. On the 3DS, open **FBI → Remote Install → Scan QR Code** and scan the QR code displayed on your PC.
+6. Keep the PC and 3DS on the same Wi-Fi/LAN. If FBI cannot connect, allow Python through Windows Firewall on **Private networks**.
+7. When installation finishes, return to the PC and press **Ctrl+C** to stop the server.
+
+The QR image is generated locally beside the CIA and is ignored by Git, so it will not be committed to the repository. Only use this temporary server on a trusted local network.
+
+### Other install options
+
 - **Homebrew Launcher:** copy `fear_map.3dsx` to `sdmc:/3ds/`.
-- **FBI over Wi-Fi:** run `py cia\serve_cia.py fear_map.cia`, then in FBI go to *Remote Install → Scan QR Code*. The PC and 3DS must be on the same network.
-- **Getting the data onto the SD card without removing it:** use [ftpd](https://github.com/mtheall/ftpd) with an FTP client such as FileZilla (port 5000). On a New 3DS you can also use *microSD Management*, which needs the Windows SMB1 client turned on temporarily.
+- **Getting the game data onto the SD card without removing it:** use [ftpd](https://github.com/mtheall/ftpd) with an FTP client such as FileZilla (port 5000). On a New 3DS you can also use *microSD Management*, which needs the Windows SMB1 client turned on temporarily.
 - **Emulator:** put the data in Azahar's `sdmc/3ds/fearmap/` folder and open the `.3dsx`.
 
 ---
