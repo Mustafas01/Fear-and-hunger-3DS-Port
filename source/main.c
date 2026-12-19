@@ -1284,9 +1284,13 @@ int main(void) {
         uiRender();
 
         C3D_FrameEnd(0);
+        picturesEndFrame();
+        charspritesEndFrame();
+        battlegfxEndFrame();
     }
 
     // Cleanup.
+    battlegfxExit();
     picturesExit();
     charspritesExit();
     if (titleSheet)

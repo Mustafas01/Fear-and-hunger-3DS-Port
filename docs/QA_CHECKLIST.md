@@ -6,6 +6,10 @@ emulator `sdmc/3ds/fearmap/` and is never committed.
 Record: build (`fear_map.3dsx` / `.cia`), device (Azahar, Citra, Old 3DS, New 3DS),
 and whether `dspfirm.cdc` is present.
 
+Real-hardware `ndsp` audio needs `sdmc:/3ds/dspfirm.cdc`, dumped via Rosalina.
+The CIA keeps `APP_SYSTEM_MODE=64MB` for Old 3DS; New 3DS / New 3DS XL should
+run in 124 MB mode (`APP_SYSTEM_MODE_EXT=124MB`) at 804 MHz with L2 cache on.
+
 ## Boot and data
 
 - [ ] Title screen appears; New Game and Continue (if a save exists) work
