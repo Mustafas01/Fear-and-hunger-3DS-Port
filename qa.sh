@@ -77,6 +77,11 @@ ffmpeg -y -f lavfi -i anullsrc=r=22050:cl=mono -t 0.15 -c:a libvorbis \
 $CC $CFLAGS -I source tests/test_vorbis.c "$OUT/vorbis.o" $LIBS -o "$OUT/test_vorbis"
 "$OUT/test_vorbis" "$OUT/silence.ogg"
 
+echo "-- test_texguard"
+$CC $CFLAGS -I tests/stub -I source tests/test_texguard.c \
+    source/pictures.c source/charsprites.c source/battlegfx.c $LIBS -o "$OUT/test_texguard"
+"$OUT/test_texguard"
+
 echo "== 3DS stub syntax =="
 STUB="-I tests/stub -I source"
 for f in source/main.c source/ui.c source/pictures.c source/charsprites.c \

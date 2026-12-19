@@ -8,7 +8,9 @@
 
 void battlegfxInit(const char *dir);   // e.g. "sdmc:/3ds/fearmap/battle/"
 void battlegfxPrepare(void);           // after battleStart: load textures
-void battlegfxRelease(void);           // after the battle: free them
+void battlegfxRelease(void);           // after the battle: defer-free them
+void battlegfxEndFrame(void);          // after C3D_FrameEnd(0): retire deferred frees
+void battlegfxExit(void);              // shutdown: free all textures immediately
 void battlegfxDraw(void);              // inside the top-screen scene
 
 #endif

@@ -1,5 +1,7 @@
 #include "battlegfx.h"
 #include "battle.h"
+#include "pictures.h"
+#include "charsprites.h"
 
 #include <3ds.h>
 #include <citro2d.h>
@@ -9,6 +11,11 @@
 #define S (240.0f / 624.0f)
 #define OFF_X ((400.0f - 816.0f * S) / 2.0f)
 #define MAX_TEX (BT_MAX_ENEMIES + 2)
+#define PENDING_CAP 32
+// Trim map caches before battle if linear RAM drops below 4 MB, and skip
+// loading additional battle sheets if linear RAM falls below 1.5 MB.
+#define BATTLEGFX_MIN_FREE_LINEAR   (4u * 1024u * 1024u)
+#define BATTLEGFX_HARD_FLOOR_LINEAR (1536u * 1024u)
 
 typedef struct { char name[64]; C2D_SpriteSheet sheet; int ow, oh; } Tex;
 
@@ -16,6 +23,20 @@ static char s_dir[128];
 static Tex s_tex[MAX_TEX];
 static int s_nTex;
 static u32 s_frame;
+
+static C2D_SpriteSheet s_pendingCur[PENDING_CAP];
+static int s_pendingCurN;
+static C2D_SpriteSheet s_pendingPrev[PENDING_CAP];
+static int s_pendingPrevN;
+
+static void deferFree(C2D_SpriteSheet sheet) {
+    if (!sheet) return;
+    if (s_pendingCurN < PENDING_CAP) {
+        s_pendingCur[s_pendingCurN++] = sheet;
+    } else {
+        C2D_SpriteSheetFree(sheet);
+    }
+}
 
 void battlegfxInit(const char *dir) { snprintf(s_dir, sizeof(s_dir), "%s", dir); }
 
@@ -39,6 +60,15 @@ static Tex *load(const char *sub, const char *name) {
     if (s_nTex >= MAX_TEX) return NULL;
     Tex *t = &s_tex[s_nTex++];
     snprintf(t->name, sizeof(t->name), "%s", name);
+    if (linearSpaceFree() < BATTLEGFX_HARD_FLOOR_LINEAR) {
+        picturesTrimLinear(BATTLEGFX_MIN_FREE_LINEAR);
+        charspritesTrimLinear(BATTLEGFX_MIN_FREE_LINEAR);
+    }
+    if (linearSpaceFree() < BATTLEGFX_HARD_FLOOR_LINEAR) {
+        t->sheet = NULL;
+        t->ow = t->oh = 0;
+        return NULL;
+    }
     char path[256];
     snprintf(path, sizeof(path), "%s%s/%.63s.t3x", s_dir, sub, name);
     t->sheet = C2D_SpriteSheetLoad(path);
@@ -48,13 +78,43 @@ static Tex *load(const char *sub, const char *name) {
 
 void battlegfxRelease(void) {
     for (int i = 0; i < s_nTex; i++)
-        if (s_tex[i].sheet) C2D_SpriteSheetFree(s_tex[i].sheet);
+        if (s_tex[i].sheet) deferFree(s_tex[i].sheet);
     memset(s_tex, 0, sizeof(s_tex));
     s_nTex = 0;
 }
 
+void battlegfxEndFrame(void) {
+    for (int i = 0; i < s_pendingPrevN; i++)
+        C2D_SpriteSheetFree(s_pendingPrev[i]);
+    s_pendingPrevN = 0;
+
+    if (s_pendingCurN > 0) {
+        memcpy(s_pendingPrev, s_pendingCur, sizeof(C2D_SpriteSheet) * (size_t)s_pendingCurN);
+        s_pendingPrevN = s_pendingCurN;
+        s_pendingCurN = 0;
+    }
+}
+
+void battlegfxExit(void) {
+    for (int i = 0; i < s_pendingPrevN; i++)
+        C2D_SpriteSheetFree(s_pendingPrev[i]);
+    s_pendingPrevN = 0;
+    for (int i = 0; i < s_pendingCurN; i++)
+        C2D_SpriteSheetFree(s_pendingCur[i]);
+    s_pendingCurN = 0;
+    for (int i = 0; i < s_nTex; i++)
+        if (s_tex[i].sheet) C2D_SpriteSheetFree(s_tex[i].sheet);
+    memset(s_tex, 0, sizeof(s_tex));
+    s_nTex = 0;
+    s_frame = 0;
+}
+
 void battlegfxPrepare(void) {
     battlegfxRelease();
+    if (linearSpaceFree() < BATTLEGFX_MIN_FREE_LINEAR) {
+        picturesTrimLinear(BATTLEGFX_MIN_FREE_LINEAR);
+        charspritesTrimLinear(BATTLEGFX_MIN_FREE_LINEAR);
+    }
     const char *b1, *b2;
     battleBackNames(&b1, &b2);
     load("battlebacks", b1);

@@ -7,16 +7,39 @@
 #include <string.h>
 
 #define CACHE 16
+#define PENDING_CAP 64
 #define MIN_FREE_LINEAR (6u * 1024u * 1024u)
 
 typedef struct { char name[48]; int w, h, single, obj; } Entry;
-typedef struct { char name[48]; C2D_SpriteSheet sheet; bool failed; u32 used; const Entry *info; } Slot;
+typedef struct {
+    char name[48];
+    C2D_SpriteSheet sheet;
+    bool failed;
+    u32 used;
+    u32 lastFrame;
+    const Entry *info;
+} Slot;
 
 static char s_dir[128];
 static Entry *s_idx;
 static int s_n;
 static Slot s_cache[CACHE];
 static u32 s_clock;
+static u32 s_frame = 1;
+
+static C2D_SpriteSheet s_pendingCur[PENDING_CAP];
+static int s_pendingCurN;
+static C2D_SpriteSheet s_pendingPrev[PENDING_CAP];
+static int s_pendingPrevN;
+
+static void deferFree(C2D_SpriteSheet sheet) {
+    if (!sheet) return;
+    if (s_pendingCurN < PENDING_CAP) {
+        s_pendingCur[s_pendingCurN++] = sheet;
+    } else {
+        C2D_SpriteSheetFree(sheet);
+    }
+}
 
 bool charspritesInit(const char *dir) {
     snprintf(s_dir, sizeof(s_dir), "%s", dir);
@@ -40,13 +63,59 @@ bool charspritesInit(const char *dir) {
     return s_n > 0;
 }
 
+void charspritesTrimLinear(size_t minFree) {
+    while (linearSpaceFree() < minFree) {
+        int lru = -1;
+        for (int i = 0; i < CACHE; i++) {
+            if (!s_cache[i].sheet) continue;
+            if (s_cache[i].lastFrame + 1u >= s_frame) continue;
+            if (lru < 0 || s_cache[i].used < s_cache[lru].used) lru = i;
+        }
+        if (lru < 0) break;
+        C2D_SpriteSheetFree(s_cache[lru].sheet);
+        memset(&s_cache[lru], 0, sizeof(s_cache[lru]));
+    }
+    if (linearSpaceFree() < minFree) {
+        for (int i = 0; i < CACHE; i++) {
+            if (!s_cache[i].sheet) continue;
+            if (s_cache[i].lastFrame == s_frame) continue;
+            deferFree(s_cache[i].sheet);
+            memset(&s_cache[i], 0, sizeof(s_cache[i]));
+        }
+    }
+}
+
+void charspritesEndFrame(void) {
+    for (int i = 0; i < s_pendingPrevN; i++)
+        C2D_SpriteSheetFree(s_pendingPrev[i]);
+    s_pendingPrevN = 0;
+
+    if (s_pendingCurN > 0) {
+        memcpy(s_pendingPrev, s_pendingCur, sizeof(C2D_SpriteSheet) * (size_t)s_pendingCurN);
+        s_pendingPrevN = s_pendingCurN;
+        s_pendingCurN = 0;
+    }
+
+    s_frame++;
+    if (linearSpaceFree() < MIN_FREE_LINEAR)
+        charspritesTrimLinear(MIN_FREE_LINEAR);
+}
+
 void charspritesExit(void) {
+    for (int i = 0; i < s_pendingPrevN; i++)
+        C2D_SpriteSheetFree(s_pendingPrev[i]);
+    s_pendingPrevN = 0;
+    for (int i = 0; i < s_pendingCurN; i++)
+        C2D_SpriteSheetFree(s_pendingCur[i]);
+    s_pendingCurN = 0;
     for (int i = 0; i < CACHE; i++)
         if (s_cache[i].sheet) C2D_SpriteSheetFree(s_cache[i].sheet);
     memset(s_cache, 0, sizeof(s_cache));
     free(s_idx);
     s_idx = NULL;
     s_n = 0;
+    s_clock = 0;
+    s_frame = 1;
 }
 
 static Slot *get(const char *name) {
@@ -54,26 +123,26 @@ static Slot *get(const char *name) {
     for (int i = 0; i < CACHE; i++)
         if (s_cache[i].name[0] && !strcmp(s_cache[i].name, name)) {
             s_cache[i].used = s_clock;
+            s_cache[i].lastFrame = s_frame;
             return s_cache[i].failed ? NULL : &s_cache[i];
         }
-    int v = 0;
-    for (int i = 1; i < CACHE; i++) if (s_cache[i].used < s_cache[v].used) v = i;
+    int v = -1;
+    for (int i = 0; i < CACHE; i++) {
+        if (s_cache[i].lastFrame == s_frame) continue;
+        if (v < 0 || s_cache[i].used < s_cache[v].used) v = i;
+    }
+    if (v < 0) {
+        v = 0;
+        for (int i = 1; i < CACHE; i++) if (s_cache[i].used < s_cache[v].used) v = i;
+    }
     Slot *sl = &s_cache[v];
-    if (sl->sheet) C2D_SpriteSheetFree(sl->sheet);
+    if (sl->sheet) deferFree(sl->sheet);
     memset(sl, 0, sizeof(*sl));
     snprintf(sl->name, sizeof(sl->name), "%s", name);
     sl->used = s_clock;
+    sl->lastFrame = s_frame;
     for (int i = 0; i < s_n; i++)
         if (!strcmp(s_idx[i].name, name)) { sl->info = &s_idx[i]; break; }
-    while (linearSpaceFree() < MIN_FREE_LINEAR) {      // real-3DS memory guard
-        int lru = -1;
-        for (int i = 0; i < CACHE; i++)
-            if (s_cache[i].sheet && &s_cache[i] != sl &&
-                (lru < 0 || s_cache[i].used < s_cache[lru].used)) lru = i;
-        if (lru < 0) break;
-        C2D_SpriteSheetFree(s_cache[lru].sheet);
-        memset(&s_cache[lru], 0, sizeof(s_cache[lru]));
-    }
     char path[200];
     snprintf(path, sizeof(path), "%.120s%.47s.t3x", s_dir, name);
     sl->sheet = sl->info ? C2D_SpriteSheetLoad(path) : NULL;
