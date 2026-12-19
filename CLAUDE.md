@@ -61,18 +61,15 @@ Game_Character, Game_Action, BattleManager, Game_Troop).
   at a time, and other interpreters retry next frame.
 
 ## How to verify without hardware
-The 3DS-independent modules compile with host gcc, so test them there:
+Run the unified host QA runner from the repository root:
 
 ```sh
-cd source
-gcc -Wall -Wextra -g -fsanitize=address,undefined -I. \
-    test_host.c events.c battle.c actors.c runtime.c gamedata.c msgtext.c rng.c \
-    save.c script.c lights.c audio.c -lm -o /tmp/t
+./qa.sh
 ```
 
-Write small host test programs (keep them in `tests/`) that load converted data from a local
-`out/` folder **on the developer's machine** (never committed), simulate frames, and assert on
-behaviour. 3DS-only files (`main.c`, `ui.c`, `pictures.c`, `charsprites.c`, `battlegfx.c`)
-can be syntax-checked against stub headers (`tests/stub/3ds.h`, `tests/stub/citro2d.h`) with
-`gcc -fsyntax-only`. Final check: `make clean && make` in the devkitPro shell, with no
-warnings.
+It compiles the Milestone 1–3 host tests with
+`gcc -Wall -Wextra -g -fsanitize=address,undefined`, runs them against synthetic
+fixtures, syntax-checks the 3DS-only files against `tests/stub/`, and applies
+hygiene checks. Keep new host tests in `tests/`. Do not load converted game data
+from `out/` or `sdmc/` in CI. Final device check: `make clean && make` in the
+devkitPro shell, with no warnings. Playtest notes live in `docs/QA_CHECKLIST.md`.

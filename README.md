@@ -69,7 +69,7 @@ The early game is playable. See [Known issues](#known-issues) for the remaining 
 | `ffmpeg` (optional) | converting BGM/BGS/ME/SE to streamed WAV; without it the exporter copies `.ogg` |
 | `tex3ds` (comes with devkitPro) | converting images to 3DS textures |
 | `dspfirm.cdc` on the SD card | 3DS audio; without it the game runs in silence |
-| *(CIA only)* `makerom` and `bannertool` placed in `cia/` | packaging the `.cia` |
+| *(CIA only)* `makerom` and `bannertool` in `cia/` or on `PATH` | packaging the `.cia` (`.exe` on Windows, native binaries on Linux) |
 | *(QR install only)* `py -m pip install qrcode[pil]` | `serve_cia.py` |
 
 A 3DS with custom firmware (Luma3DS) and the Homebrew Launcher or FBI. Azahar or Citra work for testing on PC.
@@ -116,6 +116,14 @@ In the devkitPro MSYS shell:
 make clean && make            # -> fear_map.3dsx
 sh cia/build_cia.sh           # -> fear_map.cia (optional)
 ```
+
+Host tests (no devkitPro required):
+
+```sh
+./qa.sh
+```
+
+Hardware and emulator notes: [docs/QA_CHECKLIST.md](docs/QA_CHECKLIST.md).
 
 ## 3. Install
 

@@ -496,7 +496,7 @@ int main(void) {
         C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
 
     if (!uiInit())
-        printf("ui init FAILED (font? target?)\n");
+        uiLog("ui init FAILED (font? target?)");
     audioInit(DIR);
 
     // Initialize game state.
@@ -504,14 +504,14 @@ int main(void) {
     rngInit();
     survivalInit();
     if (survivalSelfTest())
-        printf("survival self-test: PASSED\n");
+        uiLog("survival self-test: PASSED");
     else
-        printf("survival self-test: FAILED\n");
+        uiLog("survival self-test: FAILED");
     lootInit();
     if (lootSelfTest())
-        printf("loot self-test: PASSED\n");
+        uiLog("loot self-test: PASSED");
     else
-        printf("loot self-test: FAILED\n");
+        uiLog("loot self-test: FAILED");
 
     // Load map data. build_world.py's start.txt means "world mode": every
     // map in its own folder. Without it, the old single-map files are used.
@@ -599,9 +599,8 @@ int main(void) {
             }
         }
 
-        printf("tiles/layer: %d %d %d %d\n",
-            cnt[0], cnt[1], cnt[2], cnt[3]
-        );
+        uiLog("tiles/layer: %d %d %d %d",
+            cnt[0], cnt[1], cnt[2], cnt[3]);
     }
 
     // Start where convert_map.py says: the game's own start tile when
@@ -650,7 +649,6 @@ int main(void) {
     int titleCursor = 0;
     int saveUi = 0;          // 0 closed, 1 save, 2 load
     int saveCursor = 0;
-    int saveFromTitle = 0;
     char saveStatus[52] = "";
     bool canContinue = saveAnyExists();
 
@@ -681,7 +679,6 @@ int main(void) {
             if (down & KEY_B) {
                 if (eventsPendingSave()) eventsSaveDone();
                 saveUi = 0;
-                saveFromTitle = 0;
             } else if (down & KEY_A) {
                 if (saveUi == 1) {
                     SaveMeta meta = { curMapId, px, py, dir, survivalGetHunger(), survivalGetMind() };
@@ -702,7 +699,6 @@ int main(void) {
                         moving = 0; inCombat = false; gameOver = false; uiMode = 0;
                         onTitle = false;
                         saveUi = 0;
-                        saveFromTitle = 0;
                         audioPlaySystemSe(SE_LOAD);
                     } else snprintf(saveStatus, sizeof(saveStatus), "Load failed");
                 } else snprintf(saveStatus, sizeof(saveStatus), "Empty slot");
@@ -749,7 +745,6 @@ int main(void) {
                     gameOver = false;
                 } else if (titleCursor == 1 && canContinue) {
                     saveUi = 2;
-                    saveFromTitle = 1;
                     saveCursor = 0;
                     saveStatus[0] = '\0';
                 } else if (titleCursor == 2) {
