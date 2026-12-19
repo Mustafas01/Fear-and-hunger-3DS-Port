@@ -12,7 +12,8 @@ typedef enum {
     UI_MODE_MESSAGE,
     UI_MODE_TITLE,
     UI_MODE_GAMEOVER,
-    UI_MODE_BATTLE
+    UI_MODE_BATTLE,
+    UI_MODE_SAVE
 } UIMode;
 
 // Call once after C2D_Prepare(). Returns false if the font/target failed.
@@ -53,6 +54,9 @@ void uiSetGameOver(const char* cause, const char* leaderName,
 
 // Battle screen (the game's own battle data, see battle.h).
 void uiSetBattle(const BattleView* view);
+
+// Save / load slot picker. mode 0 = save, 1 = load. used[i] marks occupied slots.
+void uiSetSave(int mode, int cursor, const bool* used, int slots, const char* status);
 
 // Draws the whole bottom screen. Call between C3D_FrameBegin/End,
 // AFTER drawing the top screen.

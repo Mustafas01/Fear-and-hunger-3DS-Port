@@ -52,6 +52,7 @@ typedef struct {
     int drop[3][3];                 // kind, id, denominator
     int nDrop;
     char name[32];
+    uint8_t resist[FH_MAX_STATES / 8]; // innate state resists (trait 14)
 } EnemyDef;
 
 typedef struct { int enemyId, x, y, hidden; } Member;
@@ -61,6 +62,7 @@ typedef struct {
     int id, restriction, timing, minT, maxT, endRemove, dmgRemove, dmgChance, priority, slip;
     char msgActor[64], msgEnemy[64];   // MV message1 / message2
     char name[32];
+    uint8_t resist[FH_MAX_STATES / 8]; // trait 14: states this state blocks
 } StateDef;
 
 typedef struct { int kind, id, params[8], etype; } EquipDef;
@@ -127,6 +129,14 @@ static FILE *openData(const char *dir, const char *name) {
     snprintf(path, sizeof(path), "%s%s", dir, name);
     return fopen(path, "r");
 }
+
+static bool bitOn(const uint8_t *bits, int id) {
+    return id > 0 && id < FH_MAX_STATES && ((bits[id >> 3] >> (id & 7)) & 1);
+}
+static void bitSet(uint8_t *bits, int id) {
+    if (id > 0 && id < FH_MAX_STATES) bits[id >> 3] |= (uint8_t)(1 << (id & 7));
+}
+static void refreshView(void);
 
 static bool loadActions(const char *dir, const char *file, ActionDef **out, int *count) {
     FILE *f = openData(dir, file);
@@ -239,6 +249,34 @@ bool battleLoadData(const char *dir) {
             } else {
                 copyStr(st->msgEnemy, sizeof(st->msgEnemy), fl[10]);
                 copyStr(st->name, sizeof(st->name), fl[11]);
+            }
+        }
+        fclose(f);
+    }
+
+    // Optional trait files from a rebuilt battle export:
+    //   state_traits.txt  "<stateId> <resistedState>..."
+    //   enemy_traits.txt  "<enemyId> <resistedState>..."
+    if ((f = openData(dir, "state_traits.txt"))) {
+        while (fgets(line, sizeof(line), f)) {
+            int nf = splitTabs(line, fl, 16);
+            if (nf < 2) continue;
+            int sid = atoi(fl[0]);
+            for (int i = 0; i < s_nStates; i++) {
+                if (s_states[i].id != sid) continue;
+                for (int k = 1; k < nf; k++) bitSet(s_states[i].resist, atoi(fl[k]));
+            }
+        }
+        fclose(f);
+    }
+    if ((f = openData(dir, "enemy_traits.txt"))) {
+        while (fgets(line, sizeof(line), f)) {
+            int nf = splitTabs(line, fl, 16);
+            if (nf < 2) continue;
+            int eid = atoi(fl[0]);
+            for (int i = 0; i < s_nEnemies; i++) {
+                if (s_enemies[i].id != eid) continue;
+                for (int k = 1; k < nf; k++) bitSet(s_enemies[i].resist, atoi(fl[k]));
             }
         }
         fclose(f);
@@ -584,8 +622,25 @@ static void blog(const char *fmt, ...) {
 // 4. Actions
 // ===========================================================================
 
+// MV: a state is blocked by trait 14 on the battler or on a current state.
+static bool stateResisted(const Battler *b, int st) {
+    if (b->isEnemy) {
+        const EnemyDef *d = enemyDef(b->dbId);
+        if (d && bitOn(d->resist, st)) return true;
+    }
+    for (int cur = 1; cur < FH_MAX_STATES; cur++) {
+        if (!hasState(b, cur)) continue;
+        const StateDef *d = stateDef(cur);
+        if (d && bitOn(d->resist, st)) return true;
+    }
+    return false;
+}
+
 static void addStateEx(Battler *b, int st, bool quiet) {
     if (st < 1 || st >= FH_MAX_STATES || !b->used) return;
+    if (stateResisted(b, st)) return;
+    // Non-death states cannot be added to a battler that already has Knockout.
+    if (st != 1 && hasState(b, 1)) return;
     const StateDef *d = stateDef(st);
     bool had = hasState(b, st);
     b->states[st >> 3] |= (uint8_t)(1 << (st & 7));
@@ -608,10 +663,12 @@ static void removeState(Battler *b, int st) {
 }
 
 static void checkDeath(Battler *b) {
-    if (b->hp <= 0 && !hasState(b, 1)) {
-        b->hp = 0;
-        addState(b, 1);                        // the state's own death message
-    }
+    if (b->hp > 0) return;
+    b->hp = 0;
+    // HP 0 is lethal unless a current state resists Knockout.
+    // Removing that resist later must call this again.
+    if (!hasState(b, 1) && !stateResisted(b, 1))
+        addState(b, 1);
 }
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -951,6 +1008,7 @@ bool battleStart(GameState *s, int troopId, bool canEscape, bool canLose) {
             fmt3(line, sizeof(line), term("emerge", "%1 emerged!"), s_enemyB[i].name, "", "");
             blog("%s", line);
         }
+    refreshView();
     return true;
 }
 
@@ -1326,11 +1384,18 @@ static void forEnemies(int index, void (*fn)(Battler *, int, int), int a, int b)
 static void hpFn(Battler *e, int delta, int allowDeath) {
     if (hasState(e, 1)) return;
     e->hp = clampi(e->hp + delta, 0, e->params[0]);
-    if (e->hp == 0) { if (allowDeath) checkDeath(e); else e->hp = 1; }
+    if (e->hp == 0) {
+        if (allowDeath) checkDeath(e);
+        else if (!stateResisted(e, 1)) e->hp = 1;
+    }
 }
 static void mpFn(Battler *e, int delta, int unused) { (void)unused; e->mp = clampi(e->mp + delta, 0, e->params[1]); }
 static void stateFn(Battler *e, int add, int st) {
-    if (add) addStateEx(e, st, false); else removeState(e, st);
+    if (add) addStateEx(e, st, false);
+    else {
+        removeState(e, st);
+        checkDeath(e);   // dropping a death-resist can finish a 0 HP battler
+    }
 }
 static void recoverFn(Battler *e, int a, int b) {
     (void)a; (void)b;
@@ -1363,6 +1428,36 @@ void battleEnemyTransform(int index, int enemyId) {
     b->mp = clampi(b->mp, 0, b->params[1]);
 }
 void battleAbort(void) { s_abort = true; }
+
+bool battleEnemyAppeared(int index) {
+    if (index < 0 || index >= s_nEnemyB) return false;
+    const Battler *e = &s_enemyB[index];
+    return e->used && !e->hidden;
+}
+
+bool battleEnemyHasState(int index, int stateId) {
+    if (index < 0 || index >= s_nEnemyB || !s_enemyB[index].used) return false;
+    return hasState(&s_enemyB[index], stateId);
+}
+
+// Force Action (339): [0 enemy / 1 actor, id, skillId, targetIndex].
+// Runs immediately, like MV's forced action, ignoring the turn queue.
+void battleForceAction(int subjectType, int subjectId, int skillId, int targetIndex) {
+    Battler *subject = NULL;
+    if (subjectType == 0) {
+        if (subjectId >= 0 && subjectId < s_nEnemyB) subject = &s_enemyB[subjectId];
+    } else {
+        for (int i = 0; i < s_nActorB; i++)
+            if (s_actorB[i].dbId == subjectId) subject = &s_actorB[i];
+    }
+    if (!subject || !isAlive(subject)) return;
+    Action act;
+    memset(&act, 0, sizeof(act));
+    act.subject = subject;
+    act.id = skillId > 0 ? skillId : 1;
+    act.target = targetIndex;
+    performAction(&act);
+}
 
 void battleUpdate(GameState *s) {
     s_gs = s;

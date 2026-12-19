@@ -551,6 +551,34 @@ static void drawMessage(void) {
                                           : "A:continue");
 }
 
+static int s_saveMode, s_saveCursor, s_saveSlots;
+static bool s_saveUsed[8];
+static char s_saveStatus[52];
+
+void uiSetSave(int mode, int cursor, const bool* used, int slots, const char* status) {
+    s_saveMode = mode;
+    s_saveCursor = cursor;
+    s_saveSlots = slots < 8 ? slots : 8;
+    for (int i = 0; i < s_saveSlots; i++) s_saveUsed[i] = used && used[i];
+    snprintf(s_saveStatus, sizeof(s_saveStatus), "%s", status ? status : "");
+}
+
+static void drawSave(void) {
+    text(8, 6, 2, COL_TEXT, s_saveMode ? "LOAD" : "SAVE");
+    hline(24);
+    for (int i = 0; i < s_saveSlots; i++) {
+        int y = 40 + i * 22;
+        bool sel = i == s_saveCursor;
+        if (sel) C2D_DrawRectSolid(6, y - 3, 0.5f, 308, 18, COL_SELBG);
+        textf(16, y, 1, sel ? COL_AMBER : COL_TEXT, "Slot %d  %s", i + 1,
+              s_saveUsed[i] ? "used" : "empty");
+    }
+    hline(176);
+    text(8, 184, 1, COL_TEXT, s_saveStatus);
+    hline(196);
+    text(8, 208, 1, COL_DIM, "UP/DOWN:choose A:ok B:back");
+}
+
 void uiRender(void) {
     if (!s_bottom) return;
     C2D_TargetClear(s_bottom, COL_BG);
@@ -564,6 +592,7 @@ void uiRender(void) {
         case UI_MODE_TITLE:     drawTitle();     break;
         case UI_MODE_GAMEOVER:  drawGameOver();  break;
         case UI_MODE_BATTLE:    drawBattle();    break;
+        case UI_MODE_SAVE:      drawSave();      break;
         default:                drawField();     break;
     }
 }

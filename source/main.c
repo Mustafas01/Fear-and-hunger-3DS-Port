@@ -17,6 +17,7 @@
 #include "battle.h"
 #include "battlegfx.h"
 #include "charsprites.h"
+#include "save.h"
 
 #define TS 24
 #define Q  (TS / 2)
@@ -629,7 +630,11 @@ int main(void) {
     }
     bool onTitle = true;
     int titleCursor = 0;
-    const bool canContinue = false;   // no save system yet
+    int saveUi = 0;          // 0 closed, 1 save, 2 load
+    int saveCursor = 0;
+    int saveFromTitle = 0;
+    char saveStatus[52] = "";
+    bool canContinue = saveAnyExists();
 
     while (aptMainLoop()) {
         hidScanInput();
@@ -647,8 +652,53 @@ int main(void) {
         if (down & KEY_CPAD_LEFT)  down |= KEY_LEFT;
         if (down & KEY_CPAD_RIGHT) down |= KEY_RIGHT;
 
+        // Save / load slot picker (title Continue, START, or Open Save Screen).
+        if (saveUi) {
+            bool used[FH_SAVE_SLOTS];
+            for (int i = 0; i < FH_SAVE_SLOTS; i++) used[i] = saveSlotExists(i);
+            if (down & KEY_UP) saveCursor = (saveCursor + FH_SAVE_SLOTS - 1) % FH_SAVE_SLOTS;
+            if (down & KEY_DOWN) saveCursor = (saveCursor + 1) % FH_SAVE_SLOTS;
+            if (down & KEY_LEFT || down & KEY_RIGHT) saveUi = saveUi == 1 ? 2 : 1;
+            if (down & KEY_B) {
+                if (eventsPendingSave()) eventsSaveDone();
+                saveUi = 0;
+                saveFromTitle = 0;
+            } else if (down & KEY_A) {
+                if (saveUi == 1) {
+                    SaveMeta meta = { curMapId, px, py, dir, survivalGetHunger(), survivalGetMind() };
+                    if (saveWrite(DIR, saveCursor, &gameState, &meta)) {
+                        snprintf(saveStatus, sizeof(saveStatus), "Saved slot %d", saveCursor + 1);
+                        canContinue = true;
+                        if (eventsPendingSave()) eventsSaveDone();
+                        saveUi = 0;
+                    } else snprintf(saveStatus, sizeof(saveStatus), "Save failed");
+                } else if (used[saveCursor]) {
+                    SaveMeta meta;
+                    if (saveRead(DIR, saveCursor, &gameState, &meta)) {
+                        survivalSet(meta.hunger, meta.mind);
+                        eventsReset();
+                        if (world) loadWorldMap(meta.mapId);
+                        px = meta.x; py = meta.y; dir = meta.dir;
+                        moving = 0; inCombat = false; gameOver = false; uiMode = 0;
+                        onTitle = false;
+                        saveUi = 0;
+                        saveFromTitle = 0;
+                    } else snprintf(saveStatus, sizeof(saveStatus), "Load failed");
+                } else snprintf(saveStatus, sizeof(saveStatus), "Empty slot");
+            }
+            uiSetMode(UI_MODE_SAVE);
+            uiSetSave(saveUi == 2, saveCursor, used, FH_SAVE_SLOTS, saveStatus);
+            C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+            C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
+            C2D_SceneBegin(top);
+            uiRender();
+            C3D_FrameEnd(0);
+            continue;
+        }
+
         // ---------------- title screen ----------------
         if (onTitle) {
+            canContinue = saveAnyExists();
             if (down & KEY_UP) {
                 titleCursor = (titleCursor + 2) % 3;
                 if (titleCursor == 1 && !canContinue) titleCursor = 0;
@@ -673,6 +723,11 @@ int main(void) {
                     eventBattle = false;
                     uiMode = 0;
                     gameOver = false;
+                } else if (titleCursor == 1 && canContinue) {
+                    saveUi = 2;
+                    saveFromTitle = 1;
+                    saveCursor = 0;
+                    saveStatus[0] = '\0';
                 } else if (titleCursor == 2) {
                     break;                    // Quit
                 }
@@ -693,8 +748,11 @@ int main(void) {
         }
 
 
-        if (down & KEY_START)
-            break;
+        if (down & KEY_START && !inCombat && !eventsBusy()) {
+            saveUi = 1;
+            saveCursor = 0;
+            saveStatus[0] = '\0';
+        }
 
         if (++tick >= 30) {
             tick = 0;
@@ -704,7 +762,8 @@ int main(void) {
         // Field input only works while walking around and no event is
         // running. Sampled BEFORE events update, so the A press that
         // closes a message can't re-trigger the same event this frame.
-        bool fieldActive = (uiMode == 0 && !inCombat && !eventsBusy() && !gameOver);
+        bool fieldActive = (uiMode == 0 && !inCombat && !eventsBusy() &&
+                            !eventsPlayerRouteActive() && !gameOver);
 
         // Debug: hold L and press B to force-stop a stuck event.
         if ((held & KEY_L) && (down & KEY_B) && eventsBusy()) {
@@ -834,6 +893,13 @@ int main(void) {
             eventsSetPlayer(px, py, dir);
         }
         eventsUpdate(&gameState);
+        {
+            int nd = dir;
+            if (eventsPullPlayer(&px, &py, &nd)) {
+                dir = nd;
+                moving = 0;
+            }
+        }
         if (!inCombat && uiMode == 0 && !gameOver)
             eventsCheckAutorun(&gameState);
 
@@ -901,6 +967,12 @@ int main(void) {
                 }
             }
 
+            if (eventsPendingSave() && !saveUi) {
+                saveUi = 1;
+                saveCursor = 0;
+                saveStatus[0] = '\0';
+            }
+
             if (!gameOver && eventsGameOver()) {
                 if (eventsReturnToTitle()) {
                     onTitle = true;           // 354: straight to the title
@@ -947,7 +1019,8 @@ int main(void) {
             if (down & KEY_A) onTitle = true;
         }
 
-        uiSetMode(gameOver ? UI_MODE_GAMEOVER
+        uiSetMode(saveUi ? UI_MODE_SAVE
+                : gameOver ? UI_MODE_GAMEOVER
                 : eventsMessageOpen() ? UI_MODE_MESSAGE
                 : inCombat ? UI_MODE_BATTLE
                 : (uiMode == 1) ? UI_MODE_INVENTORY
@@ -1021,6 +1094,16 @@ int main(void) {
             int pattern = moving
                 ? WS[(walkAnim / 6) % 4]
                 : 1;
+            {
+                float prx, pry;
+                int pdir, ppat;
+                if (eventsPlayerPose(&prx, &pry, &pdir, &ppat)) {
+                    dir = pdir;
+                    pattern = ppat;
+                    ppx = (int)(prx * TS);
+                    ppy = (int)(pry * TS);
+                }
+            }
 
             // Map events: sorted top-to-bottom so lower ones overlap.
             static EventSprite sprites[400];
