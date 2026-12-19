@@ -23,6 +23,6 @@ bool saveRead(const char *root, int slot, GameState *state, SaveMeta *meta);
 bool saveSelfTest(const char *root);
 
 // Plugin/script runtime is stored after the Milestone 1 actor block (save v2).
-// Version 1 files still load.
+// Active BGM/BGS is stored in save v3. Versions 1 and 2 still load.
 
 #endif

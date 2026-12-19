@@ -24,6 +24,7 @@
 #include "gamedata.h"
 #include "battle.h"
 #include "script.h"
+#include "audio.h"
 
 // ===========================================================================
 // 1. Data structures
@@ -269,6 +270,25 @@ static const char *objectValue(const char *begin, const char *end, const char *k
     return NULL;
 }
 
+// Play BGM/BGS/ME/SE store {"name","volume","pitch","pan"} as the first param.
+static bool flattenAudio(const char *obj, const char *end, EventCommand *cmd) {
+    const char *name = objectValue(obj, end, "name");
+    if (!name || *name != '"') return false;
+    const char *nameEnd = NULL;
+    cmd->str = dupString(name, &nameEnd);
+    if (!cmd->str) return false;
+    int32_t vol = 90, pitch = 100, pan = 0;
+    const char *v;
+    if ((v = objectValue(obj, end, "volume"))) vol = atoi(v);
+    if ((v = objectValue(obj, end, "pitch"))) pitch = atoi(v);
+    if ((v = objectValue(obj, end, "pan"))) pan = atoi(v);
+    if (cmd->paramCount < FH_MAX_PARAMS) cmd->params[cmd->paramCount++] = vol;
+    if (cmd->paramCount < FH_MAX_PARAMS) cmd->params[cmd->paramCount++] = pitch;
+    if (cmd->paramCount < FH_MAX_PARAMS) cmd->params[cmd->paramCount++] = pan;
+    (void)nameEnd;
+    return true;
+}
+
 // Raw MV move route {"list":[{"code":N,"parameters":[a,b]}],"repeat":..,"skippable":..,"wait":..}
 // becomes the flattened params map events already use.
 static bool flattenMoveRoute(const char *obj, const char *end, EventCommand *cmd) {
@@ -345,7 +365,14 @@ static bool parseParams(const char *json, EventCommand *cmd) {
         } else if (*p == '{') {
             const char *objEnd = skipBracketed(p);
             if (!objEnd) return false;
-            if (!cmd->str && !flattenMoveRoute(p, objEnd, cmd)) return false;
+            if (!cmd->str) {
+                const char *nm = objectValue(p, objEnd, "name");
+                if (nm && *nm == '"') {
+                    if (!flattenAudio(p, objEnd, cmd)) return false;
+                } else if (!flattenMoveRoute(p, objEnd, cmd)) {
+                    return false;
+                }
+            }
             p = objEnd;
             continue;
         } else if (*p == 't' || *p == 'f' || *p == 'n') {
@@ -462,19 +489,24 @@ static uint32_t rd32(const unsigned char *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-static void freeFile(EventFile *f) {
-    for (uint32_t e = 0; e < f->count; e++) {
-        MapEvent *ev = &f->events[e];
-        for (uint16_t p = 0; p < ev->pageCount; p++) {
-            EventPage *pg = &ev->pages[p];
-            free(pg->cond.route);
-            for (uint16_t c = 0; c < pg->count; c++) free(pg->cmds[c].str);
-            free(pg->cmds);
-        }
-        free(ev->pages);
-        free(ev->ch.forced);
+static void freeEvent(MapEvent *ev) {
+    if (!ev) return;
+    for (uint16_t p = 0; p < ev->pageCount; p++) {
+        EventPage *pg = &ev->pages[p];
+        free(pg->cond.route);
+        for (uint16_t c = 0; c < pg->count; c++) free(pg->cmds[c].str);
+        free(pg->cmds);
     }
-    free(f->events);
+    free(ev->pages);
+    free(ev->ch.forced);
+    memset(ev, 0, sizeof(*ev));
+}
+
+static void freeFile(EventFile *f) {
+    if (f->events) {
+        for (uint32_t e = 0; e < f->count; e++) freeEvent(&f->events[e]);
+        free(f->events);
+    }
     memset(f, 0, sizeof(*f));
 }
 
@@ -576,6 +608,240 @@ done:
 uint16_t eventsMapId(void) { return s_map.mapId; }
 uint32_t eventsCount(void) { return s_map.count; }
 
+// --- lazy common events ----------------------------------------------------
+// Boot only reads trigger metadata (id, trigger, switch, offset, size).
+// Command lists are parsed on demand into a small cache.
+
+typedef struct {
+    uint16_t id;
+    uint8_t trigger;
+    uint16_t switchId;
+    uint32_t offset, size;
+    bool erased;
+} CommonMeta;
+
+#define FH_CE_CACHE 12
+
+static CommonMeta *s_ceMeta;
+static uint32_t s_ceCount;
+static char s_cePath[192];
+static MapEvent s_ceCache[FH_CE_CACHE];
+static int s_ceSlotMeta[FH_CE_CACHE];
+static uint32_t s_ceAge[FH_CE_CACHE];
+static uint32_t s_ceClock;
+static MapEvent s_ceOver[8];
+static int s_ceOverMeta[8];
+static uint32_t s_ceCached;
+
+static bool parseEventBlob(const unsigned char *buf, uint32_t size, MapEvent *ev) {
+    const unsigned char *p = buf, *end = buf + size;
+    #define NEED(n) do { if (p + (n) > end) return false; } while (0)
+    NEED(8);
+    memset(ev, 0, sizeof(*ev));
+    ev->id = rd16(p); ev->x = rd16(p + 2); ev->y = rd16(p + 4);
+    ev->pageCount = rd16(p + 6);
+    ev->ch.page = -2;
+    ev->ch.dir = 2;
+    p += 8;
+    ev->pages = calloc(ev->pageCount ? ev->pageCount : 1, sizeof(EventPage));
+    if (!ev->pages) return false;
+    for (uint16_t pi = 0; pi < ev->pageCount; pi++) {
+        NEED(8);
+        EventPage *pg = &ev->pages[pi];
+        uint16_t count = rd16(p + 2);
+        uint32_t condLen = rd32(p + 4);
+        p += 8;
+        NEED(condLen);
+        const char *cj = terminated(p, condLen);
+        if (!cj || !parsePageConditions(cj, &pg->cond)) {
+            free(pg->cond.route);
+            memset(&pg->cond, 0, sizeof(pg->cond));
+            pg->cond.priority = 1;
+        }
+        p += condLen;
+        pg->cmds = calloc(count ? count : 1, sizeof(EventCommand));
+        if (!pg->cmds) return false;
+        pg->count = count;
+        for (uint16_t c = 0; c < count; c++) {
+            NEED(8);
+            EventCommand *cmd = &pg->cmds[c];
+            cmd->code = rd16(p);
+            cmd->indent = (int16_t)rd16(p + 2);
+            uint32_t len = rd32(p + 4);
+            p += 8;
+            NEED(len);
+            const char *js = terminated(p, len);
+            if (len && js) parseParams(js, cmd);
+            p += len;
+        }
+    }
+    #undef NEED
+    return true;
+}
+
+static bool cePinned(const MapEvent *ev);
+
+static void freeCommonIndex(void) {
+    for (int i = 0; i < FH_CE_CACHE; i++) {
+        if (s_ceSlotMeta[i] >= 0) freeEvent(&s_ceCache[i]);
+        s_ceSlotMeta[i] = -1;
+    }
+    for (int i = 0; i < 8; i++) {
+        if (s_ceOverMeta[i] >= 0) freeEvent(&s_ceOver[i]);
+        s_ceOverMeta[i] = -1;
+    }
+    free(s_ceMeta);
+    s_ceMeta = NULL;
+    s_ceCount = 0;
+    s_ceCached = 0;
+    s_cePath[0] = '\0';
+    memset(&s_common, 0, sizeof(s_common));
+}
+
+static bool scanCommonFile(const char *path) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return false;
+    unsigned char hdr[12];
+    if (fread(hdr, 1, 12, fp) != 12 || memcmp(hdr, "FHEC", 4) != 0) { fclose(fp); return false; }
+    uint32_t count = rd32(hdr + 8);
+    s_ceMeta = calloc(count ? count : 1, sizeof(CommonMeta));
+    if (!s_ceMeta) { fclose(fp); return false; }
+    s_ceCount = count;
+    for (uint32_t e = 0; e < count; e++) {
+        long start = ftell(fp);
+        unsigned char eh[8];
+        if (fread(eh, 1, 8, fp) != 8) { fclose(fp); return false; }
+        uint16_t pages = rd16(eh + 6);
+        s_ceMeta[e].id = rd16(eh);
+        s_ceMeta[e].offset = (uint32_t)start;
+        for (uint16_t pi = 0; pi < pages; pi++) {
+            unsigned char ph[8];
+            if (fread(ph, 1, 8, fp) != 8) { fclose(fp); return false; }
+            uint16_t cmds = rd16(ph + 2);
+            uint32_t condLen = rd32(ph + 4);
+            char *cj = malloc(condLen + 1);
+            if (!cj) { fclose(fp); return false; }
+            if (condLen && fread(cj, 1, condLen, fp) != condLen) { free(cj); fclose(fp); return false; }
+            cj[condLen] = '\0';
+            if (pi == 0) {
+                PageConditions cond;
+                if (parsePageConditions(cj, &cond)) {
+                    s_ceMeta[e].trigger = cond.trigger;
+                    s_ceMeta[e].switchId = cond.switchId;
+                    free(cond.route);
+                }
+            }
+            free(cj);
+            for (uint16_t c = 0; c < cmds; c++) {
+                unsigned char ch[8];
+                if (fread(ch, 1, 8, fp) != 8) { fclose(fp); return false; }
+                uint32_t len = rd32(ch + 4);
+                if (fseek(fp, (long)len, SEEK_CUR) != 0) { fclose(fp); return false; }
+            }
+        }
+        s_ceMeta[e].size = (uint32_t)(ftell(fp) - start);
+    }
+    fclose(fp);
+    return true;
+}
+
+static bool loadCommonIndexFile(const char *compiledPath) {
+    char idx[192];
+    snprintf(idx, sizeof(idx), "%s", compiledPath);
+    char *slash = strrchr(idx, '/');
+    char *base = slash ? slash + 1 : idx;
+    snprintf(base, sizeof(idx) - (size_t)(base - idx), "common_index.bin");
+    FILE *fp = fopen(idx, "rb");
+    if (!fp) return false;
+    unsigned char hdr[8];
+    bool ok = fread(hdr, 1, 8, fp) == 8 && memcmp(hdr, "FHCI", 4) == 0;
+    uint16_t count = ok ? rd16(hdr + 6) : 0;
+    if (ok) {
+        s_ceMeta = calloc(count ? count : 1, sizeof(CommonMeta));
+        ok = s_ceMeta != NULL;
+    }
+    for (uint16_t i = 0; ok && i < count; i++) {
+        unsigned char rec[14];
+        ok = fread(rec, 1, 14, fp) == 14;
+        if (!ok) break;
+        s_ceMeta[i].id = rd16(rec);
+        s_ceMeta[i].trigger = rec[2];
+        s_ceMeta[i].switchId = rd16(rec + 4);
+        s_ceMeta[i].offset = rd32(rec + 6);
+        s_ceMeta[i].size = rd32(rec + 10);
+    }
+    fclose(fp);
+    if (!ok) { free(s_ceMeta); s_ceMeta = NULL; return false; }
+    s_ceCount = count;
+    return true;
+}
+
+static MapEvent *cacheLookup(int meta) {
+    for (int i = 0; i < FH_CE_CACHE; i++)
+        if (s_ceSlotMeta[i] == meta) { s_ceAge[i] = ++s_ceClock; return &s_ceCache[i]; }
+    for (int i = 0; i < 8; i++)
+        if (s_ceOverMeta[i] == meta) return &s_ceOver[i];
+    return NULL;
+}
+
+static MapEvent *cacheAlloc(int meta) {
+    int slot = -1;
+    for (int i = 0; i < FH_CE_CACHE; i++) if (s_ceSlotMeta[i] < 0) { slot = i; break; }
+    if (slot < 0) {
+        uint32_t oldest = 0xFFFFFFFFu;
+        for (int i = 0; i < FH_CE_CACHE; i++) {
+            if (cePinned(&s_ceCache[i])) continue;
+            if (s_ceAge[i] < oldest) { oldest = s_ceAge[i]; slot = i; }
+        }
+    }
+    if (slot >= 0) {
+        if (s_ceSlotMeta[slot] >= 0) { freeEvent(&s_ceCache[slot]); s_ceCached--; }
+        s_ceSlotMeta[slot] = meta;
+        s_ceAge[slot] = ++s_ceClock;
+        s_ceCached++;
+        return &s_ceCache[slot];
+    }
+    for (int i = 0; i < 8; i++) {
+        if (s_ceOverMeta[i] < 0) {
+            s_ceOverMeta[i] = meta;
+            s_ceCached++;
+            return &s_ceOver[i];
+        }
+    }
+    return NULL;
+}
+
+static MapEvent *loadCommonMeta(int meta) {
+    if (meta < 0 || (uint32_t)meta >= s_ceCount) return NULL;
+    MapEvent *hit = cacheLookup(meta);
+    if (hit) {
+        hit->erased = s_ceMeta[meta].erased;
+        return hit;
+    }
+    MapEvent *ev = cacheAlloc(meta);
+    if (!ev) return NULL;
+    FILE *fp = fopen(s_cePath, "rb");
+    if (!fp) return NULL;
+    uint32_t size = s_ceMeta[meta].size;
+    unsigned char *buf = malloc(size ? size : 1);
+    bool ok = buf && fseek(fp, (long)s_ceMeta[meta].offset, SEEK_SET) == 0 &&
+              fread(buf, 1, size, fp) == size && parseEventBlob(buf, size, ev);
+    free(buf);
+    fclose(fp);
+    if (!ok) { freeEvent(ev); return NULL; }
+    ev->erased = s_ceMeta[meta].erased;
+    return ev;
+}
+
+static int metaIndexById(int id) {
+    for (uint32_t i = 0; i < s_ceCount; i++)
+        if (s_ceMeta[i].id == (uint16_t)id) return (int)i;
+    return -1;
+}
+
+uint32_t eventsCommonCount(void) { return s_ceCount; }
+uint32_t eventsCommonCached(void) { return s_ceCached; }
+
 // ===========================================================================
 // 4. Page selection
 // ===========================================================================
@@ -636,6 +902,27 @@ static Interp *I = &s_main;          // interpreter currently executing
 static Interp *s_mapPar;             // one per map event (parallel)
 static Interp *s_commonPar;          // one per common event (parallel)
 static Interp *s_msgOwner, *s_battleOwner, *s_xferOwner, *s_saveOwner;
+
+static bool cePinned(const MapEvent *ev) {
+    if (!ev || !ev->pages) return false;
+    const EventCommand *cmds = ev->pageCount ? ev->pages[0].cmds : NULL;
+    Interp *list[2] = { &s_main, &s_battleInterp };
+    for (int n = 0; n < 2; n++) {
+        Interp *in = list[n];
+        for (int d = 0; d < in->depth; d++) {
+            if (in->stack[d].owner == ev) return true;
+            if (cmds && in->stack[d].cmds == cmds) return true;
+        }
+    }
+    for (uint32_t i = 0; s_commonPar && i < s_ceCount; i++) {
+        Interp *in = &s_commonPar[i];
+        for (int d = 0; d < in->depth; d++) {
+            if (in->stack[d].owner == ev) return true;
+            if (cmds && in->stack[d].cmds == cmds) return true;
+        }
+    }
+    return false;
+}
 
 // Player info fed by main.c, for conditions and character data.
 static int s_playerX, s_playerY, s_playerDir;   // dir: 2/4/6/8 like MV
@@ -740,9 +1027,15 @@ bool eventsLoadMap(const char *path) {
 
 bool eventsLoadCommon(const char *path) {
     releaseInterps(&s_commonPar);
-    bool ok = loadFile(path, &s_common);
-    s_commonPar = makeInterps(s_common.count);
-    return ok;
+    freeCommonIndex();
+    for (int i = 0; i < FH_CE_CACHE; i++) s_ceSlotMeta[i] = -1;
+    for (int i = 0; i < 8; i++) s_ceOverMeta[i] = -1;
+    snprintf(s_cePath, sizeof(s_cePath), "%s", path ? path : "");
+    bool ok = loadCommonIndexFile(path) || scanCommonFile(path);
+    if (!ok) { freeCommonIndex(); return false; }
+    s_common.count = s_ceCount;
+    s_commonPar = makeInterps(s_ceCount);
+    return true;
 }
 
 const EventPicture *eventsGetPicture(int id) {
@@ -825,8 +1118,10 @@ static void resetInterp(Interp *in) {
 void eventsReset(void) {
     resetInterp(&s_main);
     for (uint32_t i = 0; s_mapPar && i < s_map.count; i++) resetInterp(&s_mapPar[i]);
-    for (uint32_t i = 0; s_commonPar && i < s_common.count; i++) resetInterp(&s_commonPar[i]);
-    for (uint32_t i = 0; i < s_common.count; i++) s_common.events[i].erased = false;
+    for (uint32_t i = 0; s_commonPar && i < s_ceCount; i++) resetInterp(&s_commonPar[i]);
+    for (uint32_t i = 0; s_ceMeta && i < s_ceCount; i++) s_ceMeta[i].erased = false;
+    for (int i = 0; i < FH_CE_CACHE; i++)
+        if (s_ceSlotMeta[i] >= 0) s_ceCache[i].erased = false;
     memset(s_pics, 0, sizeof(s_pics));
     memset(s_tint, 0, sizeof(s_tint));
     s_gameOver = s_toTitle = false;
@@ -858,7 +1153,7 @@ void eventsSuspendCurrent(void) {
 static int countParallel(void) {
     int n = 0;
     for (uint32_t i = 0; s_mapPar && i < s_map.count; i++) n += s_mapPar[i].depth > 0;
-    for (uint32_t i = 0; s_commonPar && i < s_common.count; i++) n += s_commonPar[i].depth > 0;
+    for (uint32_t i = 0; s_commonPar && i < s_ceCount; i++) n += s_commonPar[i].depth > 0;
     return n;
 }
 
@@ -885,9 +1180,9 @@ const char *eventsDebugStatus(void) {
 }
 
 static const MapEvent *findCommon(int id) {
-    for (uint32_t i = 0; i < s_common.count; i++)
-        if (s_common.events[i].id == id) return &s_common.events[i];
-    return NULL;
+    int meta = metaIndexById(id);
+    if (meta < 0) return NULL;
+    return loadCommonMeta(meta);
 }
 
 static MapEvent *findMapEvent(uint16_t id) {
@@ -1496,6 +1791,43 @@ static void step(GameState *s) {
         if (c->paramCount >= 3)
             battleEventChangeEquip(s, c->params[0], c->params[1], c->params[2]);
         break;
+    case 132:     // Change Battle BGM
+    case 133:     // Change Victory ME
+    case 139:     // Change Defeat ME
+    case 241:     // Play BGM
+    case 245:     // Play BGS
+    case 249:     // Play ME
+    case 250: {   // Play SE
+        AudioSpec spec;
+        memset(&spec, 0, sizeof(spec));
+        snprintf(spec.name, sizeof(spec.name), "%s", c->str ? c->str : "");
+        spec.volume = c->paramCount >= 1 ? c->params[0] : 90;
+        spec.pitch = c->paramCount >= 2 ? c->params[1] : 100;
+        spec.pan = c->paramCount >= 3 ? c->params[2] : 0;
+        if (c->code == 241) audioPlayBgm(&spec);
+        else if (c->code == 245) audioPlayBgs(&spec);
+        else if (c->code == 249) audioPlayMe(&spec);
+        else if (c->code == 250) audioPlaySe(&spec);
+        else if (c->code == 132) audioSetBattleBgm(&spec);
+        else if (c->code == 133) audioSetVictoryMe(&spec);
+        else audioSetDefeatMe(&spec);
+        break;
+    }
+    case 242:     // Fadeout BGM [seconds]
+        audioFadeBgm(c->paramCount ? c->params[0] : 1);
+        break;
+    case 243:     // Save BGM
+        audioSaveBgm();
+        break;
+    case 244:     // Replay BGM
+        audioReplayBgm();
+        break;
+    case 246:     // Fadeout BGS [seconds]
+        audioFadeBgs(c->paramCount ? c->params[0] : 1);
+        break;
+    case 251:     // Stop SE
+        audioStopSe();
+        break;
     case 355: {   // Script (+ following 655 lines)
         char raw[1024];
         size_t n = 0;
@@ -1677,8 +2009,16 @@ void eventsUpdate(GameState *s) {
         bool par = p >= 0 && ev->pages[p].cond.trigger == 4;
         runParallel(&s_mapPar[i], ev, p, par, ev->id, s);
     }
-    for (uint32_t i = 0; s_commonPar && i < s_common.count; i++) {
-        MapEvent *ce = &s_common.events[i];
+    for (uint32_t i = 0; s_commonPar && i < s_ceCount; i++) {
+        bool want = !s_ceMeta[i].erased && s_ceMeta[i].trigger == 2 &&
+                    runtimeGetSwitch(s, s_ceMeta[i].switchId);
+        if (!want) {
+            if (s_commonPar[i].page != -1 || s_commonPar[i].depth)
+                resetInterp(&s_commonPar[i]);
+            continue;
+        }
+        MapEvent *ce = loadCommonMeta((int)i);
+        if (!ce) continue;
         bool par = ce->pageCount && !ce->erased &&
                    ce->pages[0].cond.trigger == 2 &&
                    runtimeGetSwitch(s, ce->pages[0].cond.switchId);
@@ -2198,11 +2538,12 @@ void eventsCheckAutorun(GameState *s) {
         int p = activePage(ev, s);
         if (p >= 0 && ev->pages[p].cond.trigger == 3 && startEvent(ev, p)) return;
     }
-    for (uint32_t i = 0; i < s_common.count; i++) {
-        MapEvent *ce = &s_common.events[i];
-        if (!ce->pageCount || ce->erased) continue;
-        const PageConditions *c = &ce->pages[0].cond;
-        if (c->trigger == 1 && runtimeGetSwitch(s, c->switchId) && ce->pages[0].count > 1) {
+    for (uint32_t i = 0; i < s_ceCount; i++) {
+        if (s_ceMeta[i].erased || s_ceMeta[i].trigger != 1) continue;
+        if (!runtimeGetSwitch(s, s_ceMeta[i].switchId)) continue;
+        MapEvent *ce = loadCommonMeta((int)i);
+        if (!ce || !ce->pageCount || ce->erased) continue;
+        if (ce->pages[0].count > 1) {
             startOwned(ce, &ce->pages[0], 0);
             return;
         }

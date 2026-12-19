@@ -3,6 +3,7 @@
 #include "save.h"
 #include "survival.h"
 #include "script.h"
+#include "audio.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -10,7 +11,7 @@
 #include <sys/stat.h>
 
 #define SAVE_MAGIC "FHSV"
-#define SAVE_VERSION 2
+#define SAVE_VERSION 3
 
 static void slotPath(char *out, size_t n, const char *root, int slot) {
     snprintf(out, n, "%ssaves/slot%d.sav", root, slot);
@@ -118,6 +119,7 @@ bool saveWrite(const char *root, int slot, const GameState *state, const SaveMet
     for (int id = 1; ok && id <= FH_MAX_ACTORS; id++)
         ok = writeActor(f, &state->actors[id]);
     if (ok) scriptSaveWrite(f);
+    if (ok) audioSaveWrite(f);
 
     fclose(f);
     return ok;
@@ -134,7 +136,7 @@ bool saveRead(const char *root, int slot, GameState *state, SaveMeta *meta) {
     uint16_t ver = 0;
     int32_t mapId = 0, x = 0, y = 0, dir = 0, hunger = 100, mind = 100;
     bool ok = rd(f, magic, 4) && rd(f, &ver, 2) && memcmp(magic, SAVE_MAGIC, 4) == 0 &&
-              (ver == 1 || ver == SAVE_VERSION);
+              (ver >= 1 && ver <= SAVE_VERSION);
     ok = ok && rd(f, &mapId, 4) && rd(f, &x, 4) && rd(f, &y, 4) && rd(f, &dir, 4);
     ok = ok && rd(f, &hunger, 4) && rd(f, &mind, 4);
 
@@ -165,6 +167,7 @@ bool saveRead(const char *root, int slot, GameState *state, SaveMeta *meta) {
     for (int id = 1; ok && id <= FH_MAX_ACTORS; id++)
         ok = readActor(f, &state->actors[id], ver);
     if (ok) ok = scriptSaveRead(f, ver);
+    if (ok) ok = audioSaveRead(f, ver);
 
     fclose(f);
     if (!ok) return false;

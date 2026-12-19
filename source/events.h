@@ -66,7 +66,9 @@ bool eventsEventTile(int eventId, int *x, int *y);
 
 // --- loading ---------------------------------------------------------------
 bool eventsLoadMap(const char *path);      // events_compiled.bin
-bool eventsLoadCommon(const char *path);   // common_compiled.bin
+bool eventsLoadCommon(const char *path);   // common_compiled.bin (+ optional common_index.bin)
+uint32_t eventsCommonCount(void);
+uint32_t eventsCommonCached(void);         // parsed common events currently in RAM
 uint16_t eventsMapId(void);
 uint32_t eventsCount(void);                // events on the loaded map
 
