@@ -1,0 +1,53 @@
+# Playtest checklist (Milestones 1–3)
+
+Use this after `./qa.sh` is green. Converted game data stays on the SD card /
+emulator `sdmc/3ds/fearmap/` and is never committed.
+
+Record: build (`fear_map.3dsx` / `.cia`), device (Azahar, Citra, Old 3DS, New 3DS),
+and whether `dspfirm.cdc` is present.
+
+## Boot and data
+
+- [ ] Title screen appears; New Game and Continue (if a save exists) work
+- [ ] Missing `sdmc:/3ds/fearmap/` reports missing files on the amber status line, no hang
+- [ ] Boot time on Old 3DS is acceptable with `common_index.bin` present
+- [ ] Boot still works if `common_index.bin` is absent (FHEC scan fallback)
+- [ ] New 3DS speed-up does not break Old 3DS timing
+
+## Milestone 1 — field, battles, saves
+
+- [ ] Walk, talk, autorun / parallel events, Show Text / Choices
+- [ ] Player move route in a cutscene: player walks the route, Wait holds the event, then it resumes
+- [ ] Body-part battle: destroy the watched head; troop event collapses the rest when the data says so
+- [ ] Death-resist torso stays up at 0 HP until the head-death page removes the resist
+- [ ] START save / load on slots 1–4; title Continue loads the same map, party, and position
+- [ ] Saves from older slots (v1 / v2) still load after this build
+
+## Milestone 2 — scripts, lighting, equipment
+
+- [ ] Script image / Max HP changes stick after save and load
+- [ ] `DisableDashing` blocks hold-B run; `EnableDashing` restores it
+- [ ] Dark maps use `lights.txt`; player light, lamps (`Light on N`), Fire, Flashlight
+- [ ] SELECT → Equip: party member L/R, five slots, class limits, two-hand seal, locked slot
+- [ ] Event Change Equipment (including unequip) updates the bag and stats
+
+## Milestone 3 — audio and common events
+
+- [ ] Map BGM / BGS start on transfer; missing files stay silent
+- [ ] Battle BGM, victory ME (BGM pauses then resumes), SE on hits
+- [ ] Without `dspfirm.cdc`, the game runs in silence and does not freeze
+- [ ] Autorun and parallel common events fire from their switches
+- [ ] Calling a common event does not hitch for long on Old 3DS after the first parse
+
+## Old 3DS memory / texture stress
+
+- [ ] Cutscene picture thrashing: Show Picture many ids in a row; no crash, later pictures still appear
+- [ ] Battle entry after a picture-heavy map: fight starts, sprites load or skip cleanly, return to field works
+- [ ] Field → battle → field several times; GPU/linear memory on the boot log does not trend to zero
+- [ ] Open inventory / equip / save UI during a long session; bottom screen stays drawn
+
+## Hardware split
+
+- [ ] Azahar or Citra: full checklist above
+- [ ] Real Old 3DS: boot time, picture thrash, battle entry, audio with and without `dspfirm.cdc`
+- [ ] Real New 3DS: same path at 804 MHz; confirm Old 3DS-only limits still hold when speed-up is off

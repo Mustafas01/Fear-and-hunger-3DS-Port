@@ -16,7 +16,9 @@ include $(DEVKITARM)/3ds_rules
 # DATA is a list of directories containing data files
 # INCLUDES is a list of directories containing header files
 #---------------------------------------------------------------------------------
-TARGET		:=	$(notdir $(CURDIR))
+# Keep a stable output name so cia/build_cia.sh finds fear_map.elf
+# regardless of the clone directory (e.g. Fear-and-hunger-3DS-Port).
+TARGET		:=	fear_map
 BUILD		:=	build
 SOURCES		:=	source
 DATA		:=	data
@@ -102,7 +104,7 @@ $(BUILD):
 #---------------------------------------------------------------------------------
 clean:
 	@echo clean ...
-	@rm -fr $(BUILD) $(TARGET).3dsx $(OUTPUT).smdh $(TARGET).elf
+	@rm -fr $(BUILD) $(TARGET).3dsx $(OUTPUT).smdh $(TARGET).elf $(TARGET).cia
 
 #---------------------------------------------------------------------------------
 else

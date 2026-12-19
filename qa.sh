@@ -1,0 +1,90 @@
+#!/bin/sh
+# Unified Milestone 1-3 host QA runner.
+# Compiles host tests with ASan/UBSan, syntax-checks 3DS-only files against
+# tests/stub, and runs hygiene checks. All fixtures are synthetic.
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
+cd "$ROOT"
+
+OUT="${TMPDIR:-/tmp}/fh_qa"
+mkdir -p "$OUT"
+
+CC="${CC:-gcc}"
+CFLAGS="-Wall -Wextra -Werror -g -fsanitize=address,undefined"
+HOST_SRC="source/events.c source/battle.c source/actors.c source/runtime.c \
+source/gamedata.c source/msgtext.c source/rng.c source/save.c source/script.c \
+source/lights.c source/audio.c"
+LIBS="-lm"
+
+fail() {
+    echo "QA FAILED: $*" >&2
+    exit 1
+}
+
+echo "== hygiene =="
+if grep -n 'HELLO 3DS' source/ui.c >/dev/null; then
+    fail "source/ui.c still draws HELLO 3DS"
+fi
+if grep -n '[^n]printf(' source/main.c >/dev/null; then
+    fail "source/main.c still uses printf (use uiLog)"
+fi
+if grep -n 'consoleInit\|C2D_FontLoadSystem\|C2D_TextBuf' source/*.c source/*.h >/dev/null; then
+    fail "forbidden console/system-font API is present"
+fi
+if ! grep -q 'TARGET		:=	fear_map' Makefile; then
+    fail "Makefile TARGET is not fear_map"
+fi
+shebangs=$(grep -c '^#!/bin/sh' cia/build_cia.sh || true)
+if [ "$shebangs" -ne 1 ]; then
+    fail "cia/build_cia.sh body is duplicated or missing a shebang"
+fi
+if grep -n 'sdmc/3ds/fearmap' tests/*.c >/dev/null; then
+    fail "host tests must not load converted game data from sdmc/"
+fi
+echo "hygiene ok"
+
+echo "== host modules =="
+$CC $CFLAGS -I source -fsyntax-only $HOST_SRC source/survival.c source/loot.c \
+    source/combat.c tests/head_fixtures.c
+$CC $CFLAGS -I source -c source/vorbis.c -o "$OUT/vorbis.o"
+
+compile_run() {
+    name="$1"
+    shift
+    echo "-- $name"
+    # shellcheck disable=SC2086
+    $CC $CFLAGS -I source -I tests "$@" $HOST_SRC $LIBS -o "$OUT/$name"
+    "$OUT/$name"
+}
+
+echo "== host tests =="
+compile_run test_head_destroy tests/test_head_destroy.c tests/head_fixtures.c
+compile_run test_head_scan tests/test_head_scan.c tests/head_fixtures.c
+compile_run test_player_route tests/test_player_route.c
+compile_run test_saves tests/test_saves.c
+compile_run test_script_plugin tests/test_script_plugin.c
+compile_run test_equip tests/test_equip.c
+compile_run test_common_lazy tests/test_common_lazy.c
+compile_run test_audio tests/test_audio.c
+
+echo "== vorbis parse =="
+if ! command -v ffmpeg >/dev/null 2>&1; then
+    fail "ffmpeg is required to generate the synthetic silent OGG"
+fi
+ffmpeg -y -f lavfi -i anullsrc=r=22050:cl=mono -t 0.15 -c:a libvorbis \
+    "$OUT/silence.ogg" >/dev/null 2>&1
+$CC $CFLAGS -I source tests/test_vorbis.c "$OUT/vorbis.o" $LIBS -o "$OUT/test_vorbis"
+"$OUT/test_vorbis" "$OUT/silence.ogg"
+
+echo "== 3DS stub syntax =="
+STUB="-I tests/stub -I source"
+for f in source/main.c source/ui.c source/pictures.c source/charsprites.c \
+         source/battlegfx.c; do
+    echo "-- syntax $f"
+    $CC -Wall -Wextra -Werror -fsyntax-only $STUB "$f"
+done
+echo "-- syntax source/audio.c (__3DS__)"
+$CC -Wall -Wextra -Werror -fsyntax-only -D__3DS__ $STUB source/audio.c
+
+echo "QA PASSED"

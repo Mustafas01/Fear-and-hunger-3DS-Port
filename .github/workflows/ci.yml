@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  host-qa:
+    name: Host QA
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc ffmpeg
+      - name: Run host QA
+        run: ./qa.sh
+
+  build-3ds:
+    name: 3DS Build
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkitarm:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install 3DS libraries
+        run: |
+          dkp-pacman -S --needed --noconfirm \
+            3ds-pkg-config 3dstools tex3ds libctru citro3d citro2d
+      - name: Build makerom and bannertool
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            git cmake build-essential g++ make ca-certificates
+          git clone --depth 1 --branch makerom-v0.19.0 \
+            https://github.com/3DSGuy/Project_CTR /tmp/Project_CTR
+          make -C /tmp/Project_CTR/makerom deps
+          make -C /tmp/Project_CTR/makerom -j"$(nproc)"
+          install -m 755 /tmp/Project_CTR/makerom/bin/makerom /usr/local/bin/makerom
+          git clone --depth 1 --branch 1.2.3 \
+            https://github.com/carstene1ns/3ds-bannertool /tmp/bannertool
+          cmake -S /tmp/bannertool -B /tmp/bannertool-build -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/bannertool-build -j"$(nproc)"
+          install -m 755 /tmp/bannertool-build/bannertool /usr/local/bin/bannertool
+      - name: Build 3DSX
+        run: make clean && make
+      - name: Package CIA
+        run: sh cia/build_cia.sh
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fear_map-3ds
+          path: |
+            fear_map.3dsx
+            fear_map.cia
+          if-no-files-found: error

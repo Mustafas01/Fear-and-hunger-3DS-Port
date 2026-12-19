@@ -1,11 +1,12 @@
-// Scan every troop: destroy the member watched by each HP-0% wipe page
-// and report troops that still have living members afterwards.
+// Scan invented troops: destroy the member watched by each HP-0% wipe page
+// and fail if a collapse page leaves living members. No game data is loaded.
 #include "battle.h"
 #include "events.h"
 #include "runtime.h"
 #include "gamedata.h"
 #include "actors.h"
 #include "rng.h"
+#include "head_fixtures.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -48,7 +49,6 @@ static void stepDir(GameState *s, bool up, bool down, bool ok) {
     battleUpdate(s);
 }
 
-// Play one guarded turn, then wait until the next command menu or battle end.
 static void finishTurn(GameState *s) {
     bool leftInput = false;
     for (int f = 0; f < 4000 && battleResult() < 0; f++) {
@@ -69,10 +69,7 @@ static void finishTurn(GameState *s) {
     }
 }
 
-// Read troop_events.bin and return the enemy index of the first HP-0 page
-// that also deals a large HP hit or adds death. -1 if none.
 static int wipeIndex(int troopId) {
-    // The engine already parsed pages; re-read conditions through the API.
     int n = eventsTroopPages(troopId);
     for (int p = 0; p < n; p++) {
         TroopPageCond c;
@@ -82,10 +79,11 @@ static int wipeIndex(int troopId) {
     return -1;
 }
 
-int main(int argc, char **argv) {
-    const char *root = argc > 1 ? argv[1] : "sdmc/3ds/fearmap";
+int main(void) {
+    const char *root = "/tmp/fh_head";
     char path[256];
     static GameState st;
+    fhWriteHeadFixtures(root);
     rngInit();
     runtimeInit(&st);
     snprintf(path, sizeof(path), "%s/", root);
@@ -93,14 +91,15 @@ int main(int argc, char **argv) {
     gamedataInitParty(path, &st);
     actorsLoad(path);
     snprintf(path, sizeof(path), "%s/battle/", root);
-    if (!battleLoadData(path)) return 1;
+    if (!battleLoadData(path)) {
+        printf("synthetic battle data failed to load\n");
+        return 1;
+    }
     snprintf(path, sizeof(path), "%s/battle/troop_events.bin", root);
     if (!eventsLoadTroopEvents(path)) return 1;
-    snprintf(path, sizeof(path), "%s/common_compiled.bin", root);
-    eventsLoadCommon(path);
 
     int checked = 0, collapsed = 0, stayed = 0, nostart = 0;
-    for (int tid = 1; tid <= 220; tid++) {
+    for (int tid = 1; tid <= 8; tid++) {
         int idx = wipeIndex(tid);
         if (idx < 0) continue;
         runtimeInit(&st);
@@ -108,7 +107,6 @@ int main(int argc, char **argv) {
         gamedataInitParty(path, &st);
         if (!battleStart(&st, tid, true, true)) { nostart++; continue; }
         if (!waitInput(&st)) {
-            // Fight ended during start events.
             battleFinish();
             continue;
         }
@@ -119,8 +117,15 @@ int main(int argc, char **argv) {
         int after = livingEnemies();
         int result = battleResult();
         checked++;
-        if (after == 0 || result == 0) collapsed++;
-        else {
+        // Troop 5 is the announce-only fixture: the body is allowed to stay.
+        if (tid == 5) {
+            if (after == 0) {
+                printf("troop 5 collapsed unexpectedly\n");
+                stayed++;
+            }
+        } else if (after == 0 || result == 0) {
+            collapsed++;
+        } else {
             stayed++;
             printf("troop %d member %d alive %d -> %d result %d startAlive %d\n",
                    tid, idx, before, after, result, before);
@@ -129,5 +134,10 @@ int main(int argc, char **argv) {
     }
     printf("checked %d collapsed %d stayed %d nostart %d\n",
            checked, collapsed, stayed, nostart);
-    return stayed ? 1 : 0;
+    if (checked < 2 || collapsed < 2 || stayed) {
+        printf("HEAD SCAN TEST FAILED\n");
+        return 1;
+    }
+    printf("HEAD SCAN TEST PASSED\n");
+    return 0;
 }
