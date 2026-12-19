@@ -30,6 +30,10 @@ typedef struct {
     int8_t charIndex;
     bool charSet, equipsSet;
     int16_t equips[5];                   // weapon, shield, head, body, accessory
+    char battlerName[48];                // Script setBattlerImage ("" = database)
+    char faceName[48];                   // Script setFaceImage
+    int8_t faceIndex;
+    bool battlerSet, faceSet;
 } ActorState;
 
 typedef struct {

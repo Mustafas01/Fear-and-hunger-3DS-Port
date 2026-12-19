@@ -13,7 +13,9 @@ typedef enum {
     UI_MODE_TITLE,
     UI_MODE_GAMEOVER,
     UI_MODE_BATTLE,
-    UI_MODE_SAVE
+    UI_MODE_SAVE,
+    UI_MODE_MENU,
+    UI_MODE_EQUIP
 } UIMode;
 
 // Call once after C2D_Prepare(). Returns false if the font/target failed.
@@ -57,6 +59,25 @@ void uiSetBattle(const BattleView* view);
 
 // Save / load slot picker. mode 0 = save, 1 = load. used[i] marks occupied slots.
 void uiSetSave(int mode, int cursor, const bool* used, int slots, const char* status);
+
+// Field pause menu (SELECT): Items / Equip.
+void uiSetMenu(int cursor);
+
+// Party equipment screen.
+typedef struct {
+    const char *actorName;
+    int partyIndex, partyCount;
+    const char *slotNames[5];
+    const char *slotItems[5];
+    bool slotLocked[5], slotSealed[5];
+    int slotCursor;
+    int stats[8], preview[8];
+    bool picking;                 // browsing items for the selected slot
+    const char *const *pickNames;
+    int pickCount, pickCursor;
+    const char *hint;
+} EquipView;
+void uiSetEquip(const EquipView *view);
 
 // Draws the whole bottom screen. Call between C3D_FrameBegin/End,
 // AFTER drawing the top screen.

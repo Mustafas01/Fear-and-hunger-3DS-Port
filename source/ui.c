@@ -340,7 +340,7 @@ static void drawField(void) {
 
     hline(196);
     text(8, 206, 1, COL_DIM, "D-pad:move B:run A:check");
-    text(8, 218, 1, COL_DIM, "L+R:test fight SEL:items L+B:stop event");
+    text(8, 218, 1, COL_DIM, "SEL:menu START:save L+B:stop event");
 }
 
 static void drawCombat(void) {
@@ -406,7 +406,7 @@ static void drawInventory(void) {
     hline(176);
     text(8, 184, 1, COL_TEXT, s_log[LOG_LINES - 1]);
     hline(196);
-    text(8, 208, 1, COL_DIM, "UP/DOWN:choose A:use/equip B:close");
+    text(8, 208, 1, COL_DIM, "UP/DOWN:choose A:use B:close");
 }
 
 void uiSetTitle(const char* gameTitle, int cursor, bool canContinue, bool hasArt) {
@@ -579,6 +579,81 @@ static void drawSave(void) {
     text(8, 208, 1, COL_DIM, "UP/DOWN:choose A:ok B:back");
 }
 
+static int s_menuCursor;
+static EquipView s_equip;
+
+void uiSetMenu(int cursor) { s_menuCursor = cursor; }
+
+static void drawMenu(void) {
+    text(8, 6, 2, COL_TEXT, "MENU");
+    hline(24);
+    static const char *items[2] = { "Items", "Equip" };
+    for (int i = 0; i < 2; i++) {
+        int y = 48 + i * 22;
+        bool sel = i == s_menuCursor;
+        if (sel) C2D_DrawRectSolid(6, y - 3, 0.5f, 308, 18, COL_SELBG);
+        text(16, y, 1, sel ? COL_AMBER : COL_TEXT, items[i]);
+    }
+    hline(196);
+    text(8, 208, 1, COL_DIM, "UP/DOWN:choose A:ok B:close");
+}
+
+void uiSetEquip(const EquipView *view) {
+    if (view) s_equip = *view;
+}
+
+static void drawEquip(void) {
+    text(8, 6, 2, COL_TEXT, "EQUIP");
+    textf(120, 8, 1, COL_DIM, "%s  L/R party %d/%d",
+          s_equip.actorName ? s_equip.actorName : "",
+          s_equip.partyIndex + 1, s_equip.partyCount);
+    hline(24);
+
+    if (s_equip.picking) {
+        int first = 0;
+        if (s_equip.pickCount > 8) {
+            first = s_equip.pickCursor - 3;
+            if (first < 0) first = 0;
+            if (first > s_equip.pickCount - 8) first = s_equip.pickCount - 8;
+        }
+        for (int r = 0; r < 8 && first + r < s_equip.pickCount; r++) {
+            int i = first + r;
+            int y = 32 + r * 14;
+            bool sel = i == s_equip.pickCursor;
+            if (sel) C2D_DrawRectSolid(6, y - 2, 0.5f, 308, 11, COL_SELBG);
+            text(18, y, 1, sel ? COL_AMBER : COL_TEXT,
+                 s_equip.pickNames ? s_equip.pickNames[i] : "");
+        }
+    } else {
+        for (int i = 0; i < 5; i++) {
+            int y = 32 + i * 16;
+            bool sel = i == s_equip.slotCursor;
+            if (sel) C2D_DrawRectSolid(6, y - 2, 0.5f, 308, 13, COL_SELBG);
+            text(8, y, 1, sel ? COL_AMBER : COL_TEXT,
+                 s_equip.slotNames[i] ? s_equip.slotNames[i] : "");
+            const char *item = s_equip.slotItems[i] ? s_equip.slotItems[i] : "-";
+            u32 col = (s_equip.slotLocked[i] || s_equip.slotSealed[i]) ? COL_DIM
+                     : (sel ? COL_AMBER : COL_TEXT);
+            text(90, y, 1, col, item);
+        }
+        static const char *pn[8] = { "HP", "MP", "AT", "DF", "MA", "MD", "AG", "LK" };
+        for (int i = 0; i < 8; i++) {
+            int y = 118 + (i % 4) * 12;
+            int x = (i < 4) ? 8 : 164;
+            int d = s_equip.preview[i] - s_equip.stats[i];
+            if (d) textf(x, y, 1, d > 0 ? COL_AMBER : COL_ENEMY, "%s %d>%d",
+                         pn[i], s_equip.stats[i], s_equip.preview[i]);
+            else textf(x, y, 1, COL_DIM, "%s %d", pn[i], s_equip.stats[i]);
+        }
+    }
+
+    hline(176);
+    text(8, 184, 1, COL_TEXT, s_equip.hint ? s_equip.hint : "");
+    hline(196);
+    text(8, 208, 1, COL_DIM, s_equip.picking ? "A:equip B:back"
+                                            : "A:change B:back L/R:member");
+}
+
 void uiRender(void) {
     if (!s_bottom) return;
     C2D_TargetClear(s_bottom, COL_BG);
@@ -593,6 +668,8 @@ void uiRender(void) {
         case UI_MODE_GAMEOVER:  drawGameOver();  break;
         case UI_MODE_BATTLE:    drawBattle();    break;
         case UI_MODE_SAVE:      drawSave();      break;
+        case UI_MODE_MENU:      drawMenu();      break;
+        case UI_MODE_EQUIP:     drawEquip();     break;
         default:                drawField();     break;
     }
 }

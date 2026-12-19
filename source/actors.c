@@ -64,15 +64,36 @@ ActorState *actorGet(GameState *s, int id) {
     return &s->actors[id];
 }
 
-int actorParam(GameState *s, int id, int param) {
+static void refresh(GameState *s, int id);
+
+int actorBaseParam(GameState *s, int id, int param) {
     if (param < 0 || param > 7 || id < 1 || id > FH_MAX_ACTORS) return 0;
     ActorState *a = &s->actors[id];
     if (!a->ready) { a->ready = true; a->level = table(id) ? table(id)->initLevel : 1; }
     const ActorTable *t = table(id);
     int lv = clampi(a->level, 1, 99);
-    int v = (t ? t->params[param][lv] : 0) + a->plus[param];
+    return t ? t->params[param][lv] : 0;
+}
+
+int actorParam(GameState *s, int id, int param) {
+    if (param < 0 || param > 7 || id < 1 || id > FH_MAX_ACTORS) return 0;
+    ActorState *a = &s->actors[id];
+    int v = actorBaseParam(s, id, param) + a->plus[param];
     int lo = (param == 0) ? 1 : 0;              // MV: MaxHP is at least 1
     return clampi(v, lo, param <= 1 ? 9999 : 999);
+}
+
+int actorClassId(int id) {
+    const ActorTable *t = table(id);
+    return t ? t->classId : 0;
+}
+
+void actorSetMaxHp(GameState *s, int id, int value) {
+    ActorState *a = actorGet(s, id);
+    if (!a) return;
+    if (value < 1) value = 1;
+    a->plus[0] = value - actorBaseParam(s, id, 0);
+    refresh(s, id);
 }
 
 static void refresh(GameState *s, int id) {
@@ -180,4 +201,24 @@ void actorSetSprite(GameState *s, int id, const char *sheet, int index) {
     snprintf(a->charName, sizeof(a->charName), "%s", sheet ? sheet : "");
     a->charIndex = (int8_t)index;
     a->charSet = true;
+}
+
+void actorSetBattler(GameState *s, int id, const char *name) {
+    ActorState *a = actorGet(s, id);
+    if (!a) return;
+    snprintf(a->battlerName, sizeof(a->battlerName), "%s", name ? name : "");
+    a->battlerSet = true;
+}
+
+void actorSetFace(GameState *s, int id, const char *name, int index) {
+    ActorState *a = actorGet(s, id);
+    if (!a) return;
+    snprintf(a->faceName, sizeof(a->faceName), "%s", name ? name : "");
+    a->faceIndex = (int8_t)index;
+    a->faceSet = true;
+}
+
+const char *actorBattler(GameState *s, int id) {
+    if (id < 1 || id > FH_MAX_ACTORS) return "";
+    return s->actors[id].battlerSet ? s->actors[id].battlerName : "";
 }

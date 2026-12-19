@@ -23,6 +23,7 @@
 #include "actors.h"
 #include "gamedata.h"
 #include "battle.h"
+#include "script.h"
 
 // ===========================================================================
 // 1. Data structures
@@ -831,6 +832,8 @@ void eventsReset(void) {
     s_gameOver = s_toTitle = false;
     s_gameOverWho[0] = '\0';
     s_gabText[0] = '\0';
+    scriptReset();
+    scriptClearChoiceMods();
     s_msgOpen = false;
     free(s_playerForced);
     s_playerForced = NULL;
@@ -1002,12 +1005,17 @@ static void openMessage(const char *raw, const char *choices, int cancelType) {
             memcpy(tmp, p, len);
             tmp[len] = '\0';
             msgFormat(tmp, fmt, sizeof(fmt), NULL, 0, s_state);
-            snprintf(s_choices[s_choiceCount++], MSG_COLS + 1, "%.*s", MSG_COLS, fmt);
+            const char *over = scriptChoiceOverride(s_choiceCount);
+            snprintf(s_choices[s_choiceCount], MSG_COLS + 1, "%.*s", MSG_COLS, over ? over : fmt);
+            s_choiceCount++;
             if (!nl) break;
             p = nl + 1;
         }
     }
     s_choiceCursor = 0;
+    while (s_choiceCursor < s_choiceCount && scriptChoiceDisabled(s_choiceCursor))
+        s_choiceCursor++;
+    if (s_choiceCursor >= s_choiceCount) s_choiceCursor = 0;
     s_choiceCancel = cancelType;
     s_msgOpen = true;
     s_msgOwner = I;
@@ -1484,6 +1492,27 @@ static void step(GameState *s) {
         I->depth = 0;
         break;
     }
+    case 319:     // Change Equipment [actorId, slotId 1..5, itemId]
+        if (c->paramCount >= 3)
+            battleEventChangeEquip(s, c->params[0], c->params[1], c->params[2]);
+        break;
+    case 355: {   // Script (+ following 655 lines)
+        char raw[1024];
+        size_t n = 0;
+        const char *line = c->str ? c->str : "";
+        for (; *line && n + 1 < sizeof(raw); line++) raw[n++] = *line;
+        while (f->pc < f->count && f->cmds[f->pc].code == 655) {
+            const char *more = f->cmds[f->pc].str ? f->cmds[f->pc].str : "";
+            if (n + 1 < sizeof(raw)) raw[n++] = '\n';
+            for (; *more && n + 1 < sizeof(raw); more++) raw[n++] = *more;
+            f->pc++;
+        }
+        raw[n] = '\0';
+        scriptExecute(s, raw);
+        break;
+    }
+    case 655:
+        break;
     case 356:     // Plugin Command
         if (c->str) {
             if (!strncmp(c->str, "GabText ", 8)) {
@@ -1492,6 +1521,10 @@ static void step(GameState *s) {
                 char fmt[256];
                 msgFormat(s_gabText, fmt, sizeof(fmt), NULL, 0, s);
                 s_gab(fmt);
+            } else if (!strncmp(c->str, "ClearGab", 8)) {
+                s_gabText[0] = '\0';
+            } else {
+                pluginExecute(s, c->str, f->mapId, f->eventId);
             }
         }
         break;
@@ -2205,6 +2238,14 @@ const char *eventsMessageSpeaker(void) { return s_speaker; }
 int eventsChoiceCount(void) { return s_choiceCount; }
 const char *eventsChoiceText(int i) { return (i >= 0 && i < s_choiceCount) ? s_choices[i] : ""; }
 int eventsChoiceCursor(void) { return s_choiceCursor; }
+bool eventsEventTile(int eventId, int *x, int *y) {
+    const MapEvent *ev = findMapEvent((uint16_t)eventId);
+    if (!ev || ev->erased) return false;
+    if (x) *x = (int)ev->ch.rx;
+    if (y) *y = (int)ev->ch.ry;
+    if (ev->ch.page < 0) { if (x) *x = ev->x; if (y) *y = ev->y; }
+    return true;
+}
 
 void eventsMessageInput(bool up, bool down, bool confirm, bool cancel) {
     if (!s_msgOpen) return;
@@ -2214,13 +2255,21 @@ void eventsMessageInput(bool up, bool down, bool confirm, bool cancel) {
     }
     if (up)   s_choiceCursor = (s_choiceCursor + s_choiceCount - 1) % s_choiceCount;
     if (down) s_choiceCursor = (s_choiceCursor + 1) % s_choiceCount;
+    if ((up || down) && scriptChoiceDisabled(s_choiceCursor)) {
+        int guard = 0;
+        while (scriptChoiceDisabled(s_choiceCursor) && guard++ < s_choiceCount)
+            s_choiceCursor = (s_choiceCursor + (down ? 1 : s_choiceCount - 1)) % s_choiceCount;
+    }
     if (confirm) {
+        if (scriptChoiceDisabled(s_choiceCursor)) return;
         s_choiceResult = s_choiceCursor;
         s_msgOpen = false;
+        scriptClearChoiceMods();
     } else if (cancel && s_choiceCancel >= 0) {
         // cancelType == choice count means "Branch" (the 403 block).
         s_choiceResult = (s_choiceCancel >= s_choiceCount) ? FH_MAX_CHOICES : s_choiceCancel;
         s_msgOpen = false;
+        scriptClearChoiceMods();
     }
 }
 
