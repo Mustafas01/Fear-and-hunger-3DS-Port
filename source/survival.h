@@ -13,6 +13,7 @@ void survivalTick(void);
 
 int survivalGetHunger(void);
 int survivalGetMind(void);
+void survivalSet(int hunger, int mind);
 
 // Restore meters (capped at 100).
 void survivalEat(int amount);

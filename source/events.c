@@ -255,6 +255,65 @@ static const char *parseNested(const char *p, EventCommand *cmd, bool first) {
     return p;
 }
 
+// Find "key" inside [begin, end). Returns pointer to the value, or NULL.
+static const char *objectValue(const char *begin, const char *end, const char *key) {
+    size_t klen = strlen(key);
+    for (const char *p = begin; p + klen + 2 < end; p++) {
+        if (*p != '"') continue;
+        if (strncmp(p + 1, key, klen) == 0 && p[1 + klen] == '"') {
+            const char *v = skipWs(p + 2 + klen);
+            if (v < end && *v == ':') return skipWs(v + 1);
+        }
+    }
+    return NULL;
+}
+
+// Raw MV move route {"list":[{"code":N,"parameters":[a,b]}],"repeat":..,"skippable":..,"wait":..}
+// becomes the flattened params map events already use.
+static bool flattenMoveRoute(const char *obj, const char *end, EventCommand *cmd) {
+    char route[1024];
+    size_t rn = 0;
+    const char *list = objectValue(obj, end, "list");
+    if (list && *list == '[') {
+        const char *q = list + 1;
+        while (q < end) {
+            q = skipWs(q);
+            if (*q == ']') break;
+            if (*q == ',') { q++; continue; }
+            if (*q != '{') return false;
+            const char *itemEnd = skipBracketed(q);
+            if (!itemEnd || itemEnd > end) return false;
+            const char *codeAt = objectValue(q, itemEnd, "code");
+            int code = codeAt ? atoi(codeAt) : 0;
+            int p0 = 0, p1 = 0;
+            const char *par = objectValue(q, itemEnd, "parameters");
+            if (par && *par == '[') {
+                p0 = atoi(par + 1);
+                const char *comma = strchr(par, ',');
+                if (comma && comma < itemEnd) p1 = atoi(comma + 1);
+            }
+            if (code != 0 && rn + 24 < sizeof(route))
+                rn += (size_t)snprintf(route + rn, sizeof(route) - rn, "%s%d:%d:%d",
+                                       rn ? ";" : "", code, p0, p1);
+            q = itemEnd;
+        }
+    }
+    route[rn] = '\0';
+    cmd->str = malloc(rn + 1);
+    if (!cmd->str) return false;
+    memcpy(cmd->str, route, rn + 1);
+    const char *rep = objectValue(obj, end, "repeat");
+    const char *skp = objectValue(obj, end, "skippable");
+    const char *wt = objectValue(obj, end, "wait");
+    int repeat = rep && *rep == 't';
+    int skip = skp && *skp == 't';
+    int wait = wt && *wt == 't';
+    if (cmd->paramCount < FH_MAX_PARAMS) cmd->params[cmd->paramCount++] = repeat;
+    if (cmd->paramCount < FH_MAX_PARAMS) cmd->params[cmd->paramCount++] = skip;
+    if (cmd->paramCount < FH_MAX_PARAMS) cmd->params[cmd->paramCount++] = wait;
+    return true;
+}
+
 // Positional parse of a command's params array.
 static bool parseParams(const char *json, EventCommand *cmd) {
     const char *p = skipWs(json);
@@ -283,8 +342,11 @@ static bool parseParams(const char *json, EventCommand *cmd) {
             firstNested = false;
             if (!p) return false;
         } else if (*p == '{') {
-            p = skipBracketed(p);
-            if (!p) return false;
+            const char *objEnd = skipBracketed(p);
+            if (!objEnd) return false;
+            if (!cmd->str && !flattenMoveRoute(p, objEnd, cmd)) return false;
+            p = objEnd;
+            continue;
         } else if (*p == 't' || *p == 'f' || *p == 'n') {
             value = (*p == 't');
             while (*p >= 'a' && *p <= 'z') p++;
@@ -551,7 +613,7 @@ typedef struct {
     bool branch[FH_MAX_INDENT];  // last If result per indent
 } Frame;
 
-enum { W_NONE, W_FRAMES, W_MESSAGE, W_BATTLE, W_TRANSFER, W_ROUTE, W_NAME };
+enum { W_NONE, W_FRAMES, W_MESSAGE, W_BATTLE, W_TRANSFER, W_ROUTE, W_NAME, W_SAVE };
 
 // One interpreter = one call stack + wait state. The main interpreter runs
 // action/touch/autorun events (and freezes the player); every parallel map
@@ -564,6 +626,7 @@ typedef struct {
     int32_t battlePc;    // 301 awaiting a result (-1 none)
     int page;            // parallel: page this interpreter was set up for
     MapEvent *routeEv;   // W_ROUTE: waiting for this event's forced route
+    bool routePlayer;    // W_ROUTE: waiting for the player's forced route
 } Interp;
 
 static Interp s_main = { .choicePc = -1, .battlePc = -1, .page = -1 };
@@ -571,11 +634,18 @@ static Interp s_battleInterp = { .choicePc = -1, .battlePc = -1, .page = -1 };
 static Interp *I = &s_main;          // interpreter currently executing
 static Interp *s_mapPar;             // one per map event (parallel)
 static Interp *s_commonPar;          // one per common event (parallel)
-static Interp *s_msgOwner, *s_battleOwner, *s_xferOwner;
+static Interp *s_msgOwner, *s_battleOwner, *s_xferOwner, *s_saveOwner;
 
 // Player info fed by main.c, for conditions and character data.
 static int s_playerX, s_playerY, s_playerDir;   // dir: 2/4/6/8 like MV
 static uint32_t s_buttons;
+
+// Player as a character, used by Set Move Route targeting the player (-1).
+static CharState s_playerCh;
+static char *s_playerForced;
+static bool s_playerForcedRepeat, s_playerForcedSkip;
+static int s_playerForcedIdx;
+static bool s_playerPulled;   // route changed tile position this frame
 
 // Pictures (Show/Move/Tint/Erase Picture). Coordinates in MV screen pixels.
 static EventPicture s_pics[FH_MAX_PICTURES + 1];
@@ -681,7 +751,38 @@ const EventPicture *eventsGetPicture(int id) {
 
 void eventsSetPlayer(int x, int y, int dir) {
     static const int toMv[4] = { 2, 4, 6, 8 };
-    s_playerX = x; s_playerY = y; s_playerDir = toMv[dir & 3];
+    // A running player route owns the tile position until it finishes.
+    if (!s_playerForced) {
+        s_playerX = x; s_playerY = y;
+        s_playerCh.rx = (float)x; s_playerCh.ry = (float)y;
+    }
+    s_playerDir = toMv[dir & 3];
+    s_playerCh.dir = (uint8_t)s_playerDir;
+}
+
+bool eventsPlayerRouteActive(void) { return s_playerForced != NULL; }
+
+static int playerDir03(int mv) {
+    return mv == 4 ? 1 : mv == 6 ? 2 : mv == 8 ? 3 : 0;
+}
+
+bool eventsPullPlayer(int *x, int *y, int *dir) {
+    if (x) *x = s_playerX;
+    if (y) *y = s_playerY;
+    if (dir) *dir = playerDir03(s_playerDir);
+    bool moved = s_playerPulled || s_playerForced;
+    s_playerPulled = false;
+    return moved;
+}
+
+bool eventsPlayerPose(float *x, float *y, int *dir03, int *pattern) {
+    if (!s_playerForced && s_playerCh.rx == (float)s_playerX && s_playerCh.ry == (float)s_playerY)
+        return false;
+    if (x) *x = s_playerCh.rx;
+    if (y) *y = s_playerCh.ry;
+    if (dir03) *dir03 = playerDir03(s_playerCh.dir);
+    if (pattern) *pattern = s_playerCh.pattern < 3 ? s_playerCh.pattern : 1;
+    return true;
 }
 
 void eventsSetButtons(uint32_t held) { s_buttons = held; }
@@ -731,6 +832,9 @@ void eventsReset(void) {
     s_gameOverWho[0] = '\0';
     s_gabText[0] = '\0';
     s_msgOpen = false;
+    free(s_playerForced);
+    s_playerForced = NULL;
+    s_playerForcedIdx = 0;
 }
 
 void eventsAbort(void) {
@@ -842,6 +946,12 @@ static bool evalBranch(const Frame *f, const EventCommand *c, GameState *s) {
                 case 6: return c->paramCount >= 4 && actorHasState(s, a[1], a[3]);
                 default: return false;   // class, skill, weapon, armor: later
             }
+        }
+        case 5: { // enemy: [5, index, 0 appeared / 1 state, stateId]
+            if (c->paramCount < 3 || !battleActive()) return false;
+            if (a[2] == 0) return battleEnemyAppeared(a[1]);
+            if (a[2] == 1) return c->paramCount >= 4 && battleEnemyHasState(a[1], a[3]);
+            return false;
         }
         case 6: { // character facing: [6, charId, dir]
             int x, y, d;
@@ -1211,10 +1321,38 @@ static void step(GameState *s) {
     case 334: if (c->paramCount >= 1) battleEnemyRecover(c->params[0]); break;
     case 335: if (c->paramCount >= 1) battleEnemyAppear(c->params[0]); break;
     case 336: if (c->paramCount >= 2) battleEnemyTransform(c->params[0], c->params[1]); break;
+    case 339:     // Force Action [subjectType, subjectId, skillId, targetIndex]
+        if (c->paramCount >= 4)
+            battleForceAction(c->params[0], c->params[1], c->params[2], c->params[3]);
+        break;
     case 340: battleAbort(); break;
+    case 352:     // Open Save Screen
+        if (!s_saveOwner) {
+            s_saveOwner = I;
+            I->wait = W_SAVE;
+        }
+        break;
     case 205: {   // Set Move Route [charId, repeat, skippable, wait, "route"]
         if (c->paramCount < 4 || !c->str) break;
-        if (c->params[0] < 0) break;     // player routes: not supported yet
+        if (c->params[0] < 0) {          // -1 = player (followers are not simulated)
+            free(s_playerForced);
+            size_t len = strlen(c->str);
+            s_playerForced = malloc(len + 1);
+            if (!s_playerForced) break;
+            memcpy(s_playerForced, c->str, len + 1);
+            s_playerForcedRepeat = c->params[1] != 0;
+            s_playerForcedSkip = c->params[2] != 0;
+            s_playerForcedIdx = 0;
+            s_playerCh.routeWait = 0;
+            s_playerCh.speed = s_playerCh.speed ? s_playerCh.speed : 4;
+            s_playerCh.walkAnime = true;
+            if (c->params[3] && !s_playerForcedRepeat) {
+                I->wait = W_ROUTE;
+                I->routeEv = NULL;
+                I->routePlayer = true;
+            }
+            break;
+        }
         MapEvent *ev = (f->mapId == s_map.mapId)
             ? findMapEvent(c->params[0] == 0 ? f->eventId : (uint16_t)c->params[0]) : NULL;
         if (!ev) break;
@@ -1230,6 +1368,7 @@ static void step(GameState *s) {
         if (c->params[3] && !ev->ch.forcedRepeat) {
             I->wait = W_ROUTE;
             I->routeEv = ev;
+            I->routePlayer = false;
         }
         break;
     }
@@ -1364,9 +1503,11 @@ static void step(GameState *s) {
 static void interpUpdate(Interp *in, GameState *s) {
     I = in;
     if (I->wait == W_ROUTE) {
+        if (I->routePlayer && s_playerForced) return;
         if (I->routeEv && I->routeEv->ch.forced) return;
         I->wait = W_NONE;
         I->routeEv = NULL;
+        I->routePlayer = false;
     }
     if (I->wait == W_FRAMES) {
         if (--I->waitFrames > 0) return;
@@ -1562,6 +1703,15 @@ bool eventsPendingTransfer(int *mapId, int *x, int *y, int *dir) {
 void eventsTransferDone(void) {
     if (s_xferOwner && s_xferOwner->wait == W_TRANSFER) s_xferOwner->wait = W_NONE;
     s_xferOwner = NULL;
+}
+
+bool eventsPendingSave(void) {
+    return s_saveOwner && s_saveOwner->wait == W_SAVE;
+}
+
+void eventsSaveDone(void) {
+    if (s_saveOwner && s_saveOwner->wait == W_SAVE) s_saveOwner->wait = W_NONE;
+    s_saveOwner = NULL;
 }
 
 // ===========================================================================
@@ -1833,8 +1983,111 @@ static void updateCharacter(MapEvent *ev, GameState *s) {
     c->stop = 0;
 }
 
+static bool playerMoveStraight(int d) {
+    int nx = s_playerX + dxOf(d), ny = s_playerY + dyOf(d);
+    bool ok = true;
+    if (!s_playerCh.through) {
+        if (s_passFn && !s_passFn(s_playerX, s_playerY, mvToOur(d))) ok = false;
+        else {
+            // Same-as-characters events block the player unless they are through.
+            for (uint32_t i = 0; i < s_map.count; i++) {
+                const MapEvent *o = &s_map.events[i];
+                if (o->erased || o->x != nx || o->y != ny || o->ch.through) continue;
+                if (o->ch.page >= 0 && o->pages[o->ch.page].cond.priority == 1) { ok = false; break; }
+            }
+        }
+    }
+    if (!s_playerCh.dirFix) s_playerDir = d;
+    s_playerCh.dir = (uint8_t)s_playerDir;
+    if (ok) {
+        s_playerX = nx;
+        s_playerY = ny;
+        s_playerPulled = true;
+    }
+    return ok;
+}
+
+// One step of the player's forced route. Mirrors routeStep for map events.
+static void updatePlayerRoute(GameState *s) {
+    CharState *c = &s_playerCh;
+    if (!c->speed) c->speed = 4;
+    float dist = (float)(1 << (c->speed > 6 ? 6 : c->speed)) / 256.0f;
+    if (c->rx < s_playerX) { c->rx += dist; if (c->rx > s_playerX) c->rx = (float)s_playerX; }
+    if (c->rx > s_playerX) { c->rx -= dist; if (c->rx < s_playerX) c->rx = (float)s_playerX; }
+    if (c->ry < s_playerY) { c->ry += dist; if (c->ry > s_playerY) c->ry = (float)s_playerY; }
+    if (c->ry > s_playerY) { c->ry -= dist; if (c->ry < s_playerY) c->ry = (float)s_playerY; }
+    bool moving = c->rx != (float)s_playerX || c->ry != (float)s_playerY;
+    int wait = (9 - c->speed) * 3;
+    if (moving && c->walkAnime) c->anim += 1.5f;
+    if (c->anim >= wait) { c->pattern = (uint8_t)((c->pattern + 1) % 4); c->anim = 0; }
+    if (moving || !s_playerForced) return;
+
+    if (c->routeWait > 0) { c->routeWait--; return; }
+    const char *route = s_playerForced;
+    if (!route[s_playerForcedIdx]) {
+        if (s_playerForcedRepeat && route[0]) s_playerForcedIdx = 0;
+        else { free(s_playerForced); s_playerForced = NULL; return; }
+    }
+    const char *cmd = route + s_playerForcedIdx;
+    int code = atoi(cmd);
+    const char *f1 = strchr(cmd, ':');
+    const char *f2 = f1 ? strchr(f1 + 1, ':') : NULL;
+    int p0 = f1 ? atoi(f1 + 1) : 0;
+    bool ok = true;
+    switch (code) {
+        case 1: ok = playerMoveStraight(2); break;
+        case 2: ok = playerMoveStraight(4); break;
+        case 3: ok = playerMoveStraight(6); break;
+        case 4: ok = playerMoveStraight(8); break;
+        case 5: ok = playerMoveStraight(2) || playerMoveStraight(4); break;
+        case 6: ok = playerMoveStraight(2) || playerMoveStraight(6); break;
+        case 7: ok = playerMoveStraight(8) || playerMoveStraight(4); break;
+        case 8: ok = playerMoveStraight(8) || playerMoveStraight(6); break;
+        case 9: ok = playerMoveStraight(2 + rngNext(4) * 2); break;
+        case 12: ok = playerMoveStraight(s_playerDir); break;
+        case 13: ok = playerMoveStraight(reverseDir(s_playerDir)); break;
+        case 14:
+            s_playerX += p0; s_playerY += f2 ? atoi(f2 + 1) : 0;
+            c->rx = (float)s_playerX; c->ry = (float)s_playerY;
+            s_playerPulled = true;
+            break;
+        case 15: c->routeWait = p0 > 0 ? p0 - 1 : 0; break;
+        case 16: if (!c->dirFix) s_playerDir = 2; break;
+        case 17: if (!c->dirFix) s_playerDir = 4; break;
+        case 18: if (!c->dirFix) s_playerDir = 6; break;
+        case 19: if (!c->dirFix) s_playerDir = 8; break;
+        case 20: if (!c->dirFix) s_playerDir = turnRight90(s_playerDir); break;
+        case 21: if (!c->dirFix) s_playerDir = turnLeft90(s_playerDir); break;
+        case 22: if (!c->dirFix) s_playerDir = reverseDir(s_playerDir); break;
+        case 25: case 26: break;
+        case 27: runtimeSetSwitch(s, (uint16_t)p0, true); break;
+        case 28: runtimeSetSwitch(s, (uint16_t)p0, false); break;
+        case 29: c->speed = (uint8_t)p0; break;
+        case 30: c->freq = (uint8_t)p0; break;
+        case 31: c->walkAnime = true; break;
+        case 32: c->walkAnime = false; break;
+        case 35: c->dirFix = true; break;
+        case 36: c->dirFix = false; break;
+        case 37: c->through = true; break;
+        case 38: c->through = false; break;
+        case 39: c->transparent = true; break;
+        case 40: c->transparent = false; break;
+        default: break;
+    }
+    c->dir = (uint8_t)s_playerDir;
+    if (ok || s_playerForcedSkip) {
+        const char *next = strchr(cmd, ';');
+        s_playerForcedIdx = next ? (int)(next + 1 - route) : (int)strlen(route);
+        if (!route[s_playerForcedIdx]) {
+            if (s_playerForcedRepeat) s_playerForcedIdx = 0;
+            else { free(s_playerForced); s_playerForced = NULL; }
+        }
+    }
+}
+
 static void updateCharacters(GameState *s) {
     for (uint32_t i = 0; i < s_map.count; i++) updateCharacter(&s_map.events[i], s);
+    updatePlayerRoute(s);
 }
 
 int eventsSprites(EventSprite *out, int max) {

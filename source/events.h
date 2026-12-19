@@ -33,6 +33,12 @@ const EventPicture *eventsGetPicture(int id);
 // --- player / input feed (call every frame before eventsUpdate) -----------
 // dir uses this port's numbering: 0 down 1 left 2 right 3 up.
 void eventsSetPlayer(int x, int y, int dir);
+// After eventsUpdate: if a player move route changed position or facing,
+// copy it back. dir is 0..3. Returns true while a player route is running.
+bool eventsPullPlayer(int *x, int *y, int *dir);
+// Fractional tile position and walk pattern while a route is animating.
+bool eventsPlayerPose(float *x, float *y, int *dir03, int *pattern);
+bool eventsPlayerRouteActive(void);
 // Buttons currently held, for "Button is pressed" conditions.
 enum {
     EVB_OK = 1, EVB_CANCEL = 2, EVB_SHIFT = 4, EVB_DOWN = 8, EVB_LEFT = 16,
@@ -103,6 +109,9 @@ void eventsNameInputDone(GameState *s, const char *name);
 // Transfer Player (201). Answer with eventsTransferDone().
 bool eventsPendingTransfer(int *mapId, int *x, int *y, int *dir);
 void eventsTransferDone(void);
+// Open Save Screen (352). Main shows the slot UI, then eventsSaveDone().
+bool eventsPendingSave(void);
+void eventsSaveDone(void);
 // Game Over (353) / Return to Title (354). Once set, events stop running.
 bool eventsGameOver(void);
 bool eventsReturnToTitle(void);        // it was 354: skip the Game Over screen

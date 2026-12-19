@@ -74,6 +74,7 @@ Run these from the repository folder, with `GAME` set to your install. For examp
 ```bat
 py build_world.py    "GAME" out    :: maps, tilesets, events, sprites, actors, start position
 py build_battle.py   "GAME" out    :: enemies, troops, skills, states, battle images & scripts
+py export_traits.py  "GAME/www/data" out/battle   :: state-resist traits used by body-part battles
 py build_pictures.py "GAME" out    :: event pictures (cutscenes, menus)
 py build_title.py    "GAME" out    :: title screen art
 ```
@@ -142,9 +143,9 @@ The QR image is generated locally beside the CIA and is ignored by Git, so it wi
 | hold **B** | run |
 | **A** | check / talk / open |
 | **SELECT** | inventory (A: use / equip) |
+| **START** | save (Left/Right switches to load) |
 | **L + B** | force-stop a stuck event (debug) |
 | **L + R** | test battle (debug) |
-| **START** | quit |
 
 | Battle | |
 |---|---|
@@ -172,18 +173,17 @@ your copy of the game ──(PC scripts)──► converted data on SD ──►
 | `pictures.c`, `charsprites.c` | texture caches for pictures and character sheets |
 | `ui.c` | everything on the bottom screen, with its own bitmap font |
 | `gamedata.c` | name tables and actor sprite table |
+| `save.c` | versioned SD-card saves (`saves/slotN.sav`) |
 
 The engine follows RPG Maker MV's own rules: page selection, interpreter flow, move routes, battle formulas and troop event spans. Converted data comes out the same as the original, so changes should stay faithful to MV behaviour.
 
 ## Known issues
 
-- Some enemies don't die when their head is destroyed, so certain mechanics in troop events don't work yet (under investigation)
 - Event script calls (`Script` command) and most plugin commands aren't supported. Lighting, YEP extras and similar plugin features are missing.
-- Player move routes in cutscenes are skipped
-- No saving yet
 - No audio yet
 - No equipment screen; equipping always goes to the party leader
 - Startup can be slow on an Old 3DS, because the common events are parsed at boot
+- Death-resist traits need `export_traits.py` after a battle export; without `state_traits.txt`, a torso at 0 HP still falls immediately
 
 ## Credits
 

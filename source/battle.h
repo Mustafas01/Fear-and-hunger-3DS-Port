@@ -71,6 +71,12 @@ void battleEnemyAppear(int index);
 void battleEnemyTransform(int index, int enemyId);
 void battleAbort(void);
 
+// Troop-event queries and Force Action (339).
+// index is the 0-based troop member. Appeared means present and not hidden.
+bool battleEnemyAppeared(int index);
+bool battleEnemyHasState(int index, int stateId);
+void battleForceAction(int subjectType, int subjectId, int skillId, int targetIndex);
+
 // Inventory screen: use an item (kind DB_ITEM) or equip a weapon/armor on
 // the party leader. Returns a short message for the log.
 const char *battleFieldUse(GameState *s, int kind, int id);

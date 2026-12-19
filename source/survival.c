@@ -26,6 +26,11 @@ void survivalTick(void) {
 int survivalGetHunger(void) { return hunger; }
 int survivalGetMind(void)   { return mind; }
 
+void survivalSet(int h, int m) {
+    hunger = h < 0 ? 0 : h > 100 ? 100 : h;
+    mind = m < 0 ? 0 : m > 100 ? 100 : m;
+}
+
 void survivalEat(int amount) {
     hunger += amount;
     if (hunger > 100)
