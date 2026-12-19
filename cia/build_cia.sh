@@ -67,8 +67,8 @@ mkdir -p "$ROOT/romfs"   # makerom expects a RomFS folder (it can stay empty)
     -DAPP_TITLE="FHPort" -DAPP_PRODUCT_CODE="CTR-H-FHPT" \
     -DAPP_UNIQUE_ID=0xFF3A7 -DAPP_ENCRYPTED=false -DAPP_USE_ON_SD=true \
     -DAPP_CATEGORY=Application -DAPP_ROMFS="$ROOT/romfs" \
-    -DAPP_SYSTEM_MODE=64MB -DAPP_SYSTEM_MODE_EXT=Legacy \
-    -DAPP_MEMORY_TYPE=Application -DAPP_CPU_SPEED=268MHz -DAPP_VERSION_MAJOR=1 \
-    -DAPP_ENABLE_L2_CACHE=false
+    -DAPP_SYSTEM_MODE=64MB -DAPP_SYSTEM_MODE_EXT=124MB \
+    -DAPP_MEMORY_TYPE=Application -DAPP_CPU_SPEED=804MHz -DAPP_VERSION_MAJOR=1 \
+    -DAPP_ENABLE_L2_CACHE=true
 
 echo "built fear_map.cia"
