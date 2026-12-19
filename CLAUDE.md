@@ -38,11 +38,16 @@ Game_Character, Game_Action, BattleManager, Game_Troop).
 - `source/battle.c`: database loading (`battle/*.txt`), formula evaluator, actions, enemy AI,
   troop event checks, flow, field item use and equipping. `battleSelfTest`.
 - `source/actors.c`, `runtime.c`, `gamedata.c`, `msgtext.c`, `pictures.c`,
-  `charsprites.c`, `battlegfx.c`, `ui.c`. Legacy and unused: `combat.c`, `loot.c`,
-  `survival.c`.
+  `charsprites.c`, `battlegfx.c`, `ui.c`, `save.c`, `script.c`, `lights.c`,
+  `audio.c`. Legacy and unused: `combat.c`, `loot.c`, `survival.c`.
+- Common events: `eventsLoadCommon` reads `common_index.bin` (or scans FHEC)
+  and parses a common event only when it is called, autorun, or parallel.
+- Audio streams from `sdmc:/3ds/fearmap/audio/`. Missing `dspfirm.cdc` or
+  files must stay silent; never hang.
 - PC scripts: `build_world.py` (imports `build_events.py`), `build_battle.py`,
-  `build_pictures.py`, `build_title.py`, `fh_scope.py` (feature-usage report),
-  `cia/build_cia.sh`, `cia/serve_cia.py`.
+  `build_pictures.py`, `build_title.py`, `export_traits.py`, `export_lights.py`,
+  `export_equips.py`, `export_common.py`, `export_audio.py`, `fh_scope.py`
+  (feature-usage report), `cia/build_cia.sh`, `cia/serve_cia.py`.
 
 ## Conventions
 - MV direction numbers (2/4/6/8) inside `events.c`; the port's own 0..3 (down, left, right,
@@ -62,7 +67,7 @@ The 3DS-independent modules compile with host gcc, so test them there:
 cd source
 gcc -Wall -Wextra -g -fsanitize=address,undefined -I. \
     test_host.c events.c battle.c actors.c runtime.c gamedata.c msgtext.c rng.c \
-    save.c script.c lights.c -lm -o /tmp/t
+    save.c script.c lights.c audio.c -lm -o /tmp/t
 ```
 
 Write small host test programs (keep them in `tests/`) that load converted data from a local

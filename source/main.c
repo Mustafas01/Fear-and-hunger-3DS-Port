@@ -20,6 +20,7 @@
 #include "save.h"
 #include "script.h"
 #include "lights.h"
+#include "audio.h"
 
 #define TS 24
 #define Q  (TS / 2)
@@ -200,6 +201,7 @@ static bool loadWorldMap(int id) {
     }
     battleSetBacks(b1, b2);
     lightsLoad(base);
+    audioOnMap(base);
     return true;
 }
 
@@ -495,6 +497,7 @@ int main(void) {
 
     if (!uiInit())
         printf("ui init FAILED (font? target?)\n");
+    audioInit(DIR);
 
     // Initialize game state.
     runtimeInit(&gameState);
@@ -535,6 +538,7 @@ int main(void) {
     bool okEvents = world ? (eventsMapId() == startMap)
                           : eventsLoadMap(DIR "events_compiled.bin");
     bool okCommon = eventsLoadCommon(DIR "common_compiled.bin");
+    uiLog("common events %lu (lazy)", (unsigned long)eventsCommonCount());
     bool okNames = gamedataLoad(DIR);
     gamedataInitParty(DIR, &gameState);
     gamedataLoadActorChars(DIR);
@@ -569,6 +573,7 @@ int main(void) {
     // Load tileset sprite sheets (+ the player sprite in the last slot).
     if (!world) lightsLoad(DIR);
     else lightsLoad(mapBase);
+    if (!world) audioOnMap(DIR);
 
     if (!world) {
         int sheetsOk = loadTileSheets(false);
@@ -641,6 +646,7 @@ int main(void) {
         }
     }
     bool onTitle = true;
+    audioOnTitle();
     int titleCursor = 0;
     int saveUi = 0;          // 0 closed, 1 save, 2 load
     int saveCursor = 0;
@@ -652,6 +658,7 @@ int main(void) {
         hidScanInput();
         u32 held = hidKeysHeld();
         u32 down = hidKeysDown();
+        audioUpdate();
 
         // Treat the Circle Pad like the D-pad. Emulators (Azahar/Citra)
         // bind the keyboard arrow keys to the Circle Pad by default.
@@ -679,6 +686,7 @@ int main(void) {
                 if (saveUi == 1) {
                     SaveMeta meta = { curMapId, px, py, dir, survivalGetHunger(), survivalGetMind() };
                     if (saveWrite(DIR, saveCursor, &gameState, &meta)) {
+                        audioPlaySystemSe(SE_SAVE);
                         snprintf(saveStatus, sizeof(saveStatus), "Saved slot %d", saveCursor + 1);
                         canContinue = true;
                         if (eventsPendingSave()) eventsSaveDone();
@@ -695,6 +703,7 @@ int main(void) {
                         onTitle = false;
                         saveUi = 0;
                         saveFromTitle = 0;
+                        audioPlaySystemSe(SE_LOAD);
                     } else snprintf(saveStatus, sizeof(saveStatus), "Load failed");
                 } else snprintf(saveStatus, sizeof(saveStatus), "Empty slot");
             }
@@ -714,13 +723,16 @@ int main(void) {
             if (down & KEY_UP) {
                 titleCursor = (titleCursor + 2) % 3;
                 if (titleCursor == 1 && !canContinue) titleCursor = 0;
+                audioPlaySystemSe(SE_CURSOR);
             }
             if (down & KEY_DOWN) {
                 titleCursor = (titleCursor + 1) % 3;
                 if (titleCursor == 1 && !canContinue) titleCursor = 2;
+                audioPlaySystemSe(SE_CURSOR);
             }
             if (down & KEY_A) {
                 if (titleCursor == 0) {
+                    audioPlaySystemSe(SE_OK);
                     onTitle = false;          // New Game: fresh state
                     runtimeInit(&gameState);
                     gamedataInitParty(DIR, &gameState);
@@ -835,6 +847,7 @@ int main(void) {
         // L+R: start a random test fight (R alone is a game button now)
         if (fieldActive && (held & KEY_L) && (down & KEY_R) &&
             battleStart(&gameState, 1, true, true)) {
+            audioOnBattleStart();
             inCombat = true;
             eventBattle = false;
             moving = 0;
@@ -1020,6 +1033,7 @@ int main(void) {
             int troop; bool canEsc, canLose;
             if (!inCombat && eventsPendingBattle(&troop, &canEsc, &canLose)) {
                 if (battleStart(&gameState, troop, canEsc, canLose)) {
+                    audioOnBattleStart();
                     inCombat = true;
                     eventBattle = true;
                     battleCanLose = canLose;
@@ -1089,10 +1103,12 @@ int main(void) {
             if (!gameOver && eventsGameOver()) {
                 if (eventsReturnToTitle()) {
                     onTitle = true;           // 354: straight to the title
+                    audioOnTitle();
                 } else {
                     gameOver = true;
                     snprintf(gameOverCause, sizeof(gameOverCause), "%s",
                              eventsGameOverCause());
+                    audioOnGameOver();
                 }
             }
         }
@@ -1110,9 +1126,13 @@ int main(void) {
                 battleFinish();
                 battlegfxRelease();
                 inCombat = false;
+                if (r == 0) audioOnVictory();
+                else if (r == 2) audioOnDefeat();
+                audioOnBattleEnd(r);
                 if (r == 2 && !(eventBattle && battleCanLose)) {
                     gameOver = true;
                     snprintf(gameOverCause, sizeof(gameOverCause), "the party fell in battle");
+                    audioOnGameOver();
                 } else if (eventBattle) {
                     eventsResolveBattle(r);
                 }
@@ -1129,7 +1149,7 @@ int main(void) {
                 ld ? actorName(&gameState, leader) : "",
                 ld ? ld->hp : 0, ld ? actorParam(&gameState, leader, 0) : 0,
                 ld ? ld->mp : 0, ld ? actorParam(&gameState, leader, 1) : 0);
-            if (down & KEY_A) onTitle = true;
+            if (down & KEY_A) { onTitle = true; audioOnTitle(); }
         }
 
         uiSetMode(saveUi ? UI_MODE_SAVE
@@ -1283,6 +1303,7 @@ int main(void) {
 
     free(mapData);
 
+    audioExit();
     uiExit();
     C2D_Fini();
     C3D_Fini();

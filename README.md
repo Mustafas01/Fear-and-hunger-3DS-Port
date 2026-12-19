@@ -26,14 +26,19 @@ It works like an RPG Maker MV runtime: a set of PC scripts converts the data fro
 - Pictures: show, move, tint and erase, plus screen tint
 - Party changes, actor names and sprites, items, gold, HP/MP/EXP/level/states
 - Game Over and Return to Title
+- Saving and loading four SD-card slots
+- Player move routes in cutscenes
+- Audio: streamed BGM/BGS, ME with BGM pause/resume, and SE
 
 **Battles**
 - Front-view battles built from the game's own troops, enemies, skills, items and states
 - Body-part targeting: each part is its own troop member, as in the original
+- Head destruction follows the troop events: death-resist states keep a torso up until the head-death page removes them
 - Damage formula evaluator, hit/evade, variance, guard and state turn counts
 - Enemy AI that uses each enemy's own action patterns and ratings
 - Troop battle events with turn, HP%, switch and turn-end conditions
 - Victory EXP, gold and drops, plus escape and defeat handling
+- Battle BGM, victory ME, and battle sound effects
 
 **Menus**
 - Title screen with the game's own art
@@ -45,11 +50,12 @@ It works like an RPG Maker MV runtime: a set of PC scripts converts the data fro
 **3DS**
 - Built-in 5×7 bitmap font, which works on emulators without system font dumps
 - Memory guards that free textures on real hardware; New 3DS speed-up
+- Common events load on demand, so Old 3DS boot only reads a small trigger index
 - Runs as `.3dsx` (Homebrew Launcher) or `.cia` (installable through FBI)
 
 ## Status
 
-This is a work in progress. The early game is playable, and many systems are still missing. See [Known issues](#known-issues).
+The early game is playable. See [Known issues](#known-issues) for the remaining gaps.
 
 ---
 
@@ -60,7 +66,9 @@ This is a work in progress. The early game is playable, and many systems are sti
 | Fear & Hunger (your own copy) | the source of all game data |
 | [devkitPro](https://devkitpro.org) with devkitARM, libctru and citro2d | building the 3DS binary |
 | Python 3 + Pillow (`py -m pip install pillow`) | the conversion scripts |
+| `ffmpeg` (optional) | converting BGM/BGS/ME/SE to streamed WAV; without it the exporter copies `.ogg` |
 | `tex3ds` (comes with devkitPro) | converting images to 3DS textures |
+| `dspfirm.cdc` on the SD card | 3DS audio; without it the game runs in silence |
 | *(CIA only)* `makerom` and `bannertool` placed in `cia/` | packaging the `.cia` |
 | *(QR install only)* `py -m pip install qrcode[pil]` | `serve_cia.py` |
 
@@ -74,24 +82,28 @@ Run these from the repository folder, with `GAME` set to your install. For examp
 `C:\Program Files (x86)\Steam\steamapps\common\Fear & Hunger`
 
 ```bat
-py build_world.py    "GAME" out    :: maps, tilesets, events, sprites, actors, start position
-py build_battle.py   "GAME" out    :: enemies, troops, skills, states, battle images & scripts
-py export_traits.py  "GAME/www/data" out/battle   :: state-resist traits used by body-part battles
-py build_pictures.py "GAME" out    :: event pictures (cutscenes, menus)
-py build_title.py    "GAME" out    :: title screen art
-py export_lights.py  "GAME/www/data" out    :: TerraxLighting notes -> maps/MapNNN/lights.txt
-py export_equips.py  "GAME/www/data" out/battle   :: class equip types, two-handed seals, locked slots
+py build_world.py     "GAME" out                 :: maps, tilesets, events, sprites, actors, start position
+py build_battle.py    "GAME" out                 :: enemies, troops, skills, states, battle images & scripts
+py export_traits.py   "GAME/www/data" out/battle :: state-resist traits used by body-part battles
+py build_pictures.py  "GAME" out                 :: event pictures (cutscenes, menus)
+py build_title.py     "GAME" out                 :: title screen art
+py export_lights.py   "GAME/www/data" out        :: TerraxLighting notes -> maps/MapNNN/lights.txt
+py export_equips.py   "GAME/www/data" out/battle :: class equip types, two-handed seals, locked slots
+py export_common.py   "GAME/www/data" out        :: common events + boot index
+py export_audio.py    "GAME" out                 :: BGM/BGS/ME/SE, system cues, map autoplay
 ```
 
-Order matters: run `build_world.py` before `build_battle.py`, which adds battle backgrounds to each map folder. `build_events.py` has to sit next to these scripts because they import it.
+Order matters: run `build_world.py` before `build_battle.py`, which adds battle backgrounds to each map folder. Run `export_audio.py` after the maps exist so each `maps/MapNNN/` folder gets `audio.txt`. `build_events.py` has to sit next to these scripts because they import it.
+
+`export_common.py` rebuilds `common_compiled.bin` and writes `common_index.bin`. Existing `common_compiled.bin` files still load; the engine scans them at boot if the index is missing. Re-run the exporter for the faster Old 3DS startup.
 
 Copy everything in `out\` to the SD card at **`/3ds/fearmap/`**:
 
 ```
 sdmc:/3ds/fearmap/
-├── maps/MapNNN/        map.bin, flags.bin, events_compiled.bin, sheets.txt, battleback.txt
-├── tilesets/  characters/  pictures/  battle/
-├── common_compiled.bin  actors.bin  actorchars.txt  start.txt
+├── maps/MapNNN/        map.bin, flags.bin, events_compiled.bin, sheets.txt, battleback.txt, audio.txt
+├── tilesets/  characters/  pictures/  battle/  audio/
+├── common_compiled.bin  common_index.bin  actors.bin  actorchars.txt  start.txt
 ├── actors.txt items.txt weapons.txt armors.txt party.txt
 └── player.t3x player.bin title.t3x title.txt
 ```
@@ -164,6 +176,7 @@ The QR image is generated locally beside the CIA and is ignored by Git, so it wi
 your copy of the game ──(PC scripts)──► converted data on SD ──► 3DS engine
      www/data/*.json                    compact .bin / .txt         C, citro2d
      www/img/** (decrypted)             .t3x textures
+     www/audio/**                       streamed .wav / .ogg
 ```
 
 | Module | Role |
@@ -180,16 +193,16 @@ your copy of the game ──(PC scripts)──► converted data on SD ──►
 | `save.c` | versioned SD-card saves (`saves/slotN.sav`) |
 | `script.c` | MV Script calls and plugin commands |
 | `lights.c` | TerraxLighting darkness from exported `lights.txt` |
+| `audio.c` | streamed BGM/BGS/ME/SE (`ndsp`; silent if DSP or files are missing) |
 
 The engine follows RPG Maker MV's own rules: page selection, interpreter flow, move routes, battle formulas and troop event spans. Converted data comes out the same as the original, so changes should stay faithful to MV behaviour.
 
 ## Known issues
 
-- No audio yet
-- Startup can be slow on an Old 3DS, because the common events are parsed at boot
 - Death-resist traits need `export_traits.py` after a battle export; without `state_traits.txt`, a torso at 0 HP still falls immediately
 - Lighting needs `export_lights.py`; without `lights.txt` maps stay fully lit
 - Equipment restrictions need `export_equips.py`; without those files any class can wear any item
+- Audio needs `export_audio.py` and `dspfirm.cdc`; missing files or a missing DSP firmware dump play silence
 - Desktop-only plugins (Steam achievements, FilterController shaders) are ignored so events keep running
 
 ## Credits
