@@ -61,6 +61,8 @@ typedef struct {
     int priority;         // 0 below player, 1 same level, 2 above
 } EventSprite;
 int eventsSprites(EventSprite *out, int max);
+// Current tile of a map event, or false if it is missing / inactive.
+bool eventsEventTile(int eventId, int *x, int *y);
 
 // --- loading ---------------------------------------------------------------
 bool eventsLoadMap(const char *path);      // events_compiled.bin

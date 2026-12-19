@@ -16,6 +16,9 @@ void actorSetup(GameState *s, int id);          // reset to database values
 
 // param: 0 MaxHP 1 MaxMP 2 ATK 3 DEF 4 MAT 5 MDF 6 AGI 7 LUK
 int  actorParam(GameState *s, int id, int param);
+int  actorBaseParam(GameState *s, int id, int param);  // class curve only
+int  actorClassId(int id);
+void actorSetMaxHp(GameState *s, int id, int value);   // YEP setMaxHp
 
 void actorChangeHp(GameState *s, int id, int delta, bool allowDeath);
 void actorChangeMp(GameState *s, int id, int delta);
@@ -29,6 +32,9 @@ const char *actorName(GameState *s, int id);
 void actorSetName(GameState *s, int id, const char *name);
 const char *actorSprite(GameState *s, int id, int *index);
 void actorSetSprite(GameState *s, int id, const char *sheet, int index);
+void actorSetBattler(GameState *s, int id, const char *name);
+void actorSetFace(GameState *s, int id, const char *name, int index);
+const char *actorBattler(GameState *s, int id);
 
 bool actorHasState(GameState *s, int id, int stateId);
 void actorAddState(GameState *s, int id, int stateId);

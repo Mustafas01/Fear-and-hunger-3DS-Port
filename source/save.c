@@ -2,6 +2,7 @@
 // runtime (switches, party, inventory, position) produced while playing.
 #include "save.h"
 #include "survival.h"
+#include "script.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -9,7 +10,7 @@
 #include <sys/stat.h>
 
 #define SAVE_MAGIC "FHSV"
-#define SAVE_VERSION 1
+#define SAVE_VERSION 2
 
 static void slotPath(char *out, size_t n, const char *root, int slot) {
     snprintf(out, n, "%ssaves/slot%d.sav", root, slot);
@@ -42,10 +43,15 @@ static bool writeActor(FILE *f, const ActorState *a) {
     if (!wr(f, a->charName, sizeof(a->charName))) return false;
     if (!wr(f, &a->charIndex, sizeof(a->charIndex))) return false;
     if (!wr(f, a->equips, sizeof(a->equips))) return false;
+    if (!wr(f, a->battlerName, sizeof(a->battlerName))) return false;
+    if (!wr(f, a->faceName, sizeof(a->faceName))) return false;
+    if (!wr(f, &a->faceIndex, sizeof(a->faceIndex))) return false;
+    uint8_t vis = (uint8_t)((a->battlerSet ? 1 : 0) | (a->faceSet ? 2 : 0));
+    if (!wr(f, &vis, 1)) return false;
     return true;
 }
 
-static bool readActor(FILE *f, ActorState *a) {
+static bool readActor(FILE *f, ActorState *a, uint16_t ver) {
     uint8_t flags = 0;
     memset(a, 0, sizeof(*a));
     if (!rd(f, &flags, 1)) return false;
@@ -68,6 +74,17 @@ static bool readActor(FILE *f, ActorState *a) {
     if (!rd(f, a->equips, sizeof(a->equips))) return false;
     a->name[sizeof(a->name) - 1] = '\0';
     a->charName[sizeof(a->charName) - 1] = '\0';
+    if (ver >= 2) {
+        uint8_t vis = 0;
+        if (!rd(f, a->battlerName, sizeof(a->battlerName))) return false;
+        if (!rd(f, a->faceName, sizeof(a->faceName))) return false;
+        if (!rd(f, &a->faceIndex, sizeof(a->faceIndex))) return false;
+        if (!rd(f, &vis, 1)) return false;
+        a->battlerSet = vis & 1;
+        a->faceSet = vis & 2;
+        a->battlerName[sizeof(a->battlerName) - 1] = '\0';
+        a->faceName[sizeof(a->faceName) - 1] = '\0';
+    }
     return true;
 }
 
@@ -100,6 +117,7 @@ bool saveWrite(const char *root, int slot, const GameState *state, const SaveMet
 
     for (int id = 1; ok && id <= FH_MAX_ACTORS; id++)
         ok = writeActor(f, &state->actors[id]);
+    if (ok) scriptSaveWrite(f);
 
     fclose(f);
     return ok;
@@ -115,7 +133,8 @@ bool saveRead(const char *root, int slot, GameState *state, SaveMeta *meta) {
     char magic[4];
     uint16_t ver = 0;
     int32_t mapId = 0, x = 0, y = 0, dir = 0, hunger = 100, mind = 100;
-    bool ok = rd(f, magic, 4) && rd(f, &ver, 2) && memcmp(magic, SAVE_MAGIC, 4) == 0 && ver == SAVE_VERSION;
+    bool ok = rd(f, magic, 4) && rd(f, &ver, 2) && memcmp(magic, SAVE_MAGIC, 4) == 0 &&
+              (ver == 1 || ver == SAVE_VERSION);
     ok = ok && rd(f, &mapId, 4) && rd(f, &x, 4) && rd(f, &y, 4) && rd(f, &dir, 4);
     ok = ok && rd(f, &hunger, 4) && rd(f, &mind, 4);
 
@@ -144,7 +163,8 @@ bool saveRead(const char *root, int slot, GameState *state, SaveMeta *meta) {
         }
     }
     for (int id = 1; ok && id <= FH_MAX_ACTORS; id++)
-        ok = readActor(f, &state->actors[id]);
+        ok = readActor(f, &state->actors[id], ver);
+    if (ok) ok = scriptSaveRead(f, ver);
 
     fclose(f);
     if (!ok) return false;

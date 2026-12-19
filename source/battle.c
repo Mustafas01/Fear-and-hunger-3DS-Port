@@ -65,8 +65,9 @@ typedef struct {
     uint8_t resist[FH_MAX_STATES / 8]; // trait 14: states this state blocks
 } StateDef;
 
-typedef struct { int kind, id, params[8], etype; } EquipDef;
+typedef struct { int kind, id, params[8], etype, typeId, sealMask, lockSlot; } EquipDef;
 typedef struct { int id; int equips[5]; int learnLv[32], learnSk[32], nLearn; } ActorDef;
+typedef struct { int classId; uint8_t wtype[32], atype[16]; bool anyW, anyA; } ClassEquip;
 typedef struct { char key[24]; char text[64]; } Term;
 
 static EnemyDef *s_enemies;  static int s_nEnemies;
@@ -76,6 +77,8 @@ static ActionDef *s_items;   static int s_nItems;
 static StateDef *s_states;   static int s_nStates;
 static EquipDef *s_equips;   static int s_nEquips;
 static ActorDef *s_actorDefs; static int s_nActorDefs;
+static ClassEquip *s_classEq; static int s_nClassEq;
+static uint8_t s_actorClass[FH_MAX_ACTORS + 1];
 static Term s_terms[64];     static int s_nTerms;
 static bool s_loaded;
 
@@ -294,6 +297,68 @@ bool battleLoadData(const char *dir) {
             e->kind = atoi(fl[0]); e->id = atoi(fl[1]);
             for (int i = 0; i < 8; i++) e->params[i] = atoi(fl[2 + i]);
             e->etype = nf >= 12 ? atoi(fl[10]) : (e->kind == 1 ? 1 : 2);
+            e->typeId = 0;
+            e->sealMask = 0;
+            e->lockSlot = 0;
+        }
+        fclose(f);
+    }
+
+    if ((f = openData(dir, "equip_meta.txt"))) {
+        while (fgets(line, sizeof(line), f)) {
+            int nf = splitTabs(line, fl, 8);
+            if (nf < 4) continue;
+            int kind = atoi(fl[0]), id = atoi(fl[1]);
+            for (int i = 0; i < s_nEquips; i++) {
+                if (s_equips[i].kind != kind || s_equips[i].id != id) continue;
+                s_equips[i].typeId = atoi(fl[2]);
+                s_equips[i].etype = atoi(fl[3]);
+                if (nf >= 5) s_equips[i].sealMask = atoi(fl[4]);
+                if (nf >= 6) s_equips[i].lockSlot = atoi(fl[5]);
+            }
+        }
+        fclose(f);
+    }
+    if ((f = openData(dir, "class_equips.txt"))) {
+        cap = 0;
+        s_nClassEq = 0;
+        while (fgets(line, sizeof(line), f)) {
+            int nf = splitTabs(line, fl, 4);
+            if (nf < 3) continue;
+            ClassEquip *arr = grow(s_classEq, &cap, s_nClassEq, sizeof(ClassEquip));
+            if (!arr) break;
+            s_classEq = arr;
+            ClassEquip *c = &arr[s_nClassEq++];
+            memset(c, 0, sizeof(*c));
+            c->classId = atoi(fl[0]);
+            c->anyW = false;
+            c->anyA = false;
+            if (!strcmp(fl[1], "*")) c->anyW = true;
+            if (!strcmp(fl[2], "*")) c->anyA = true;
+            for (const char *p = fl[1]; *p && !c->anyW; ) {
+                int t = atoi(p);
+                if (t >= 0 && t < 32) c->wtype[t] = 1;
+                const char *comma = strchr(p, ',');
+                if (!comma) break;
+                p = comma + 1;
+            }
+            for (const char *p = fl[2]; *p && !c->anyA; ) {
+                int t = atoi(p);
+                if (t >= 0 && t < 16) c->atype[t] = 1;
+                const char *comma = strchr(p, ',');
+                if (!comma) break;
+                p = comma + 1;
+            }
+        }
+        fclose(f);
+    }
+    memset(s_actorClass, 0, sizeof(s_actorClass));
+    if ((f = openData(dir, "actor_class.txt"))) {
+        while (fgets(line, sizeof(line), f)) {
+            int nf = splitTabs(line, fl, 3);
+            if (nf < 2) continue;
+            int id = atoi(fl[0]);
+            if (id >= 1 && id <= FH_MAX_ACTORS) s_actorClass[id] = (uint8_t)atoi(fl[1]);
         }
         fclose(f);
     }
@@ -926,18 +991,166 @@ static void ensureEquips(GameState *s, int actorId) {
     a->equipsSet = true;
 }
 
+void battleEnsureEquips(GameState *s, int actorId) { ensureEquips(s, actorId); }
+
+static int actorClassOf(int actorId) {
+    if (actorId >= 1 && actorId <= FH_MAX_ACTORS && s_actorClass[actorId])
+        return s_actorClass[actorId];
+    return actorClassId(actorId);
+}
+
+static const ClassEquip *classEquip(int classId) {
+    for (int i = 0; i < s_nClassEq; i++)
+        if (s_classEq[i].classId == classId) return &s_classEq[i];
+    return NULL;
+}
+
+static int equipKindForSlot(int slot) { return slot == 0 ? 1 : 2; }
+
+static int sealedMask(GameState *s, int actorId) {
+    ensureEquips(s, actorId);
+    ActorState *a = actorGet(s, actorId);
+    int mask = 0;
+    if (!a) return 0;
+    for (int slot = 0; slot < 5; slot++) {
+        const EquipDef *e = equipDef(equipKindForSlot(slot), a->equips[slot]);
+        if (e) mask |= e->sealMask;
+    }
+    return mask;
+}
+
+bool battleSlotSealed(GameState *s, int actorId, int slot) {
+    if (slot < 0 || slot > 4) return true;
+    return (sealedMask(s, actorId) & (1 << (slot + 1))) != 0;
+}
+
+bool battleSlotLocked(GameState *s, int actorId, int slot) {
+    ensureEquips(s, actorId);
+    ActorState *a = actorGet(s, actorId);
+    if (!a || slot < 0 || slot > 4) return true;
+    const EquipDef *e = equipDef(equipKindForSlot(slot), a->equips[slot]);
+    return e && e->lockSlot == slot + 1;
+}
+
+int battleEquipId(GameState *s, int actorId, int slot) {
+    ensureEquips(s, actorId);
+    ActorState *a = actorGet(s, actorId);
+    if (!a || slot < 0 || slot > 4) return 0;
+    return a->equips[slot];
+}
+
+int battleActorParam(GameState *s, int actorId, int param) {
+    int v = actorParam(s, actorId, param);
+    ensureEquips(s, actorId);
+    ActorState *a = actorGet(s, actorId);
+    for (int slot = 0; a && slot < 5; slot++) {
+        const EquipDef *e = equipDef(equipKindForSlot(slot), a->equips[slot]);
+        if (e && param >= 0 && param < 8) v += e->params[param];
+    }
+    if (param == 0 && v < 1) v = 1;
+    return v;
+}
+
+bool battleCanEquip(GameState *s, int actorId, int kind, int itemId) {
+    if (itemId <= 0) return true;
+    int ek = kind == DB_WEAPON ? 1 : kind == DB_ARMOR ? 2 : 0;
+    const EquipDef *e = equipDef(ek, itemId);
+    if (!e) return false;
+    int slot = e->etype - 1;
+    if (slot < 0 || slot > 4) return false;
+    if (battleSlotLocked(s, actorId, slot) || battleSlotSealed(s, actorId, slot)) return false;
+    const ClassEquip *cl = classEquip(actorClassOf(actorId));
+    if (!cl) return true;
+    if (ek == 1) return cl->anyW || (e->typeId >= 0 && e->typeId < 32 && cl->wtype[e->typeId]);
+    return cl->anyA || (e->typeId >= 0 && e->typeId < 16 && cl->atype[e->typeId]);
+}
+
+static void releaseSlot(GameState *s, ActorState *a, int slot, bool trade) {
+    int old = a->equips[slot];
+    if (!old) return;
+    if (trade) runtimeAddOwned(s, slot == 0 ? DB_WEAPON : DB_ARMOR, old, 1);
+    a->equips[slot] = 0;
+}
+
+bool battleChangeEquip(GameState *s, int actorId, int slot, int itemId, bool trade) {
+    if (!s || slot < 0 || slot > 4) return false;
+    ensureEquips(s, actorId);
+    ActorState *a = actorGet(s, actorId);
+    if (!a) return false;
+    if (battleSlotLocked(s, actorId, slot)) return false;
+    if (itemId > 0 && battleSlotSealed(s, actorId, slot)) return false;
+
+    int kind = equipKindForSlot(slot);
+    DbKind db = slot == 0 ? DB_WEAPON : DB_ARMOR;
+    if (itemId > 0) {
+        const EquipDef *e = equipDef(kind, itemId);
+        if (!e || e->etype != slot + 1) return false;
+        if (trade && runtimeGetOwned(s, db, itemId) <= 0) return false;
+    }
+    if (a->equips[slot] == itemId) return true;
+    releaseSlot(s, a, slot, trade);
+    if (itemId > 0) {
+        if (trade) runtimeAddOwned(s, db, itemId, -1);
+        a->equips[slot] = (int16_t)itemId;
+    }
+    // Two-handed / sealed slots drop whatever they held.
+    int mask = sealedMask(s, actorId);
+    for (int i = 0; i < 5; i++)
+        if (i != slot && (mask & (1 << (i + 1)))) releaseSlot(s, a, i, trade);
+    if (a->hp > battleActorParam(s, actorId, 0)) a->hp = battleActorParam(s, actorId, 0);
+    if (a->mp > battleActorParam(s, actorId, 1)) a->mp = battleActorParam(s, actorId, 1);
+    return true;
+}
+
+void battleEventChangeEquip(GameState *s, int actorId, int slotId, int itemId) {
+    // MV Change Equipment does not re-check class restrictions.
+    if (slotId < 1 || slotId > 5) return;
+    ensureEquips(s, actorId);
+    ActorState *a = actorGet(s, actorId);
+    if (!a) return;
+    int slot = slotId - 1;
+    DbKind db = slot == 0 ? DB_WEAPON : DB_ARMOR;
+    int old = a->equips[slot];
+    if (old == itemId) return;
+    if (itemId > 0 && runtimeGetOwned(s, db, itemId) <= 0) return;
+    if (old) runtimeAddOwned(s, db, old, 1);
+    if (itemId > 0) runtimeAddOwned(s, db, itemId, -1);
+    a->equips[slot] = (int16_t)itemId;
+    int mask = sealedMask(s, actorId);
+    for (int i = 0; i < 5; i++)
+        if (mask & (1 << (i + 1))) releaseSlot(s, a, i, true);
+}
+
+int battleEquipChoices(GameState *s, int actorId, int slot, int *ids, int *kinds, int max) {
+    int n = 0;
+    if (n < max) { ids[n] = 0; kinds[n] = slot == 0 ? DB_WEAPON : DB_ARMOR; n++; }
+    DbKind db = slot == 0 ? DB_WEAPON : DB_ARMOR;
+    int ek = slot == 0 ? 1 : 2;
+    for (int id = 1; id <= FH_MAX_DB && n < max; id++) {
+        if (runtimeGetOwned(s, db, id) <= 0) continue;
+        const EquipDef *e = equipDef(ek, id);
+        if (!e || e->etype != slot + 1) continue;
+        if (!battleCanEquip(s, actorId, db, id) && battleEquipId(s, actorId, slot) != id) continue;
+        ids[n] = id;
+        kinds[n] = db;
+        n++;
+    }
+    return n;
+}
+
+const char *battleEquipSlotName(int slot) {
+    static const char *names[5] = { "Weapon", "Shield", "Head", "Body", "Accessory" };
+    if (slot < 0 || slot > 4) return "";
+    return names[slot];
+}
+
 static void readActor(Battler *b, int actorId) {
     ActorState *a = actorGet(s_gs, actorId);
     memset(b, 0, sizeof(*b));
     b->used = true;
     b->dbId = actorId;
     snprintf(b->name, sizeof(b->name), "%s", actorName(s_gs, actorId));
-    for (int i = 0; i < 8; i++) b->params[i] = actorParam(s_gs, actorId, i);
-    ensureEquips(s_gs, actorId);
-    for (int slot = 0; a && slot < 5; slot++) {
-        const EquipDef *e = equipDef(slot == 0 ? 1 : 2, a->equips[slot]);
-        if (e) for (int i = 0; i < 8; i++) b->params[i] += e->params[i];
-    }
+    for (int i = 0; i < 8; i++) b->params[i] = battleActorParam(s_gs, actorId, i);
     if (b->params[0] < 1) b->params[0] = 1;
     b->hp = a ? a->hp : b->params[0];
     b->mp = a ? a->mp : b->params[1];
@@ -1576,19 +1789,8 @@ const char *battleFieldUse(GameState *s, int kind, int id) {
     int leader = runtimePartyLeader(s);
     if (runtimeGetOwned(s, (DbKind)kind, id) <= 0) return "none left";
 
-    if (kind == DB_WEAPON || kind == DB_ARMOR) {      // equip on the leader
-        const EquipDef *e = equipDef(kind == DB_WEAPON ? 1 : 2, id);
-        if (!e || !leader) return "can't equip that";
-        ensureEquips(s, leader);
-        ActorState *a = actorGet(s, leader);
-        int slot = clampi(e->etype - 1, 0, 4);
-        int old = a->equips[slot];
-        if (old) runtimeAddOwned(s, slot == 0 ? DB_WEAPON : DB_ARMOR, old, 1);
-        runtimeAddOwned(s, (DbKind)kind, id, -1);
-        a->equips[slot] = (int16_t)id;
-        snprintf(msg, sizeof(msg), "%s equipped %s", actorName(s, leader),
-                 gamedataName((DbKind)kind, id));
-        return msg;
+    if (kind == DB_WEAPON || kind == DB_ARMOR) {
+        return "open Equip from the menu";
     }
 
     const ActionDef *a = itemDef(id);

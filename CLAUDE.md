@@ -61,7 +61,8 @@ The 3DS-independent modules compile with host gcc, so test them there:
 ```sh
 cd source
 gcc -Wall -Wextra -g -fsanitize=address,undefined -I. \
-    test_host.c events.c battle.c actors.c runtime.c gamedata.c msgtext.c rng.c -lm -o /tmp/t
+    test_host.c events.c battle.c actors.c runtime.c gamedata.c msgtext.c rng.c \
+    save.c script.c lights.c -lm -o /tmp/t
 ```
 
 Write small host test programs (keep them in `tests/`) that load converted data from a local

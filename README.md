@@ -37,8 +37,10 @@ It works like an RPG Maker MV runtime: a set of PC scripts converts the data fro
 
 **Menus**
 - Title screen with the game's own art
-- Inventory: use items with their real effects, or equip weapons and armor
+- Inventory: use items with their real effects
+- Equipment screen: any party member, five MV slots, class restrictions, two-handed seals, locked slots, stat preview
 - Field HUD showing the leader's real HP/MP, using the game's own term names
+- Script calls the game uses (`setCharacterImage`, `setBattlerImage`, `setFaceImage`, `setMaxHp`) and plugin commands for lighting, dash, gab, and choice text
 
 **3DS**
 - Built-in 5×7 bitmap font, which works on emulators without system font dumps
@@ -77,6 +79,8 @@ py build_battle.py   "GAME" out    :: enemies, troops, skills, states, battle im
 py export_traits.py  "GAME/www/data" out/battle   :: state-resist traits used by body-part battles
 py build_pictures.py "GAME" out    :: event pictures (cutscenes, menus)
 py build_title.py    "GAME" out    :: title screen art
+py export_lights.py  "GAME/www/data" out    :: TerraxLighting notes -> maps/MapNNN/lights.txt
+py export_equips.py  "GAME/www/data" out/battle   :: class equip types, two-handed seals, locked slots
 ```
 
 Order matters: run `build_world.py` before `build_battle.py`, which adds battle backgrounds to each map folder. `build_events.py` has to sit next to these scripts because they import it.
@@ -142,7 +146,7 @@ The QR image is generated locally beside the CIA and is ignored by Git, so it wi
 | D-pad / Circle Pad | move |
 | hold **B** | run |
 | **A** | check / talk / open |
-| **SELECT** | inventory (A: use / equip) |
+| **SELECT** | field menu (Items / Equip) |
 | **START** | save (Left/Right switches to load) |
 | **L + B** | force-stop a stuck event (debug) |
 | **L + R** | test battle (debug) |
@@ -174,16 +178,19 @@ your copy of the game ──(PC scripts)──► converted data on SD ──►
 | `ui.c` | everything on the bottom screen, with its own bitmap font |
 | `gamedata.c` | name tables and actor sprite table |
 | `save.c` | versioned SD-card saves (`saves/slotN.sav`) |
+| `script.c` | MV Script calls and plugin commands |
+| `lights.c` | TerraxLighting darkness from exported `lights.txt` |
 
 The engine follows RPG Maker MV's own rules: page selection, interpreter flow, move routes, battle formulas and troop event spans. Converted data comes out the same as the original, so changes should stay faithful to MV behaviour.
 
 ## Known issues
 
-- Event script calls (`Script` command) and most plugin commands aren't supported. Lighting, YEP extras and similar plugin features are missing.
 - No audio yet
-- No equipment screen; equipping always goes to the party leader
 - Startup can be slow on an Old 3DS, because the common events are parsed at boot
 - Death-resist traits need `export_traits.py` after a battle export; without `state_traits.txt`, a torso at 0 HP still falls immediately
+- Lighting needs `export_lights.py`; without `lights.txt` maps stay fully lit
+- Equipment restrictions need `export_equips.py`; without those files any class can wear any item
+- Desktop-only plugins (Steam achievements, FilterController shaders) are ignored so events keep running
 
 ## Credits
 

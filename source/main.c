@@ -18,6 +18,8 @@
 #include "battlegfx.h"
 #include "charsprites.h"
 #include "save.h"
+#include "script.h"
+#include "lights.h"
 
 #define TS 24
 #define Q  (TS / 2)
@@ -197,6 +199,7 @@ static bool loadWorldMap(int id) {
         fclose(bf);
     }
     battleSetBacks(b1, b2);
+    lightsLoad(base);
     return true;
 }
 
@@ -564,6 +567,9 @@ int main(void) {
             okFlags ? "ok" : "MISSING", okPlayer ? "ok" : "MISSING");
 
     // Load tileset sprite sheets (+ the player sprite in the last slot).
+    if (!world) lightsLoad(DIR);
+    else lightsLoad(mapBase);
+
     if (!world) {
         int sheetsOk = loadTileSheets(false);
         if (sheetsOk == 0) uiLog("no tileset sheets found!");
@@ -607,8 +613,14 @@ int main(void) {
 
     int walkAnim = 0;
     int tick = 0;
-    int uiMode = 0;       // 0 = field, 1 = inventory
+    int uiMode = 0;       // 0 = field, 1 = inventory, 2 = menu, 3 = equip
     int invCursor = 0;
+    int menuCursor = 0;
+    int eqParty = 0, eqSlot = 0, eqPick = 0;
+    bool eqPicking = false;
+    int eqIds[64], eqKinds[64], eqPickN = 0;
+    const char *eqPickNames[64];
+    char eqHint[52] = "";
     bool inCombat = false;
     bool eventBattle = false;          // current fight came from Battle Processing
     bool battleCanLose = false;
@@ -796,7 +808,7 @@ int main(void) {
                         moving = 1;
                         mcount = 0;
                         mdir = d;
-                        mtotal = (held & KEY_B) ? 8 : 16;
+                        mtotal = ((held & KEY_B) && !scriptDashDisabled()) ? 8 : 16;
                     }
                 }
             }
@@ -829,21 +841,40 @@ int main(void) {
             battlegfxPrepare();
         }
 
-        // SELECT: open/close inventory (not during combat)
+        // SELECT: open/close the field menu (not during combat)
         if (!inCombat && !eventsBusy() && (down & KEY_SELECT)) {
             if (uiMode == 0) {
-                uiMode = 1;
-                invCursor = 0;
+                uiMode = 2;
+                menuCursor = 0;
             } else {
                 uiMode = 0;
+                eqPicking = false;
             }
+        }
+
+        if (uiMode == 2) {
+            if (down & KEY_B) uiMode = 0;
+            else {
+                if (down & KEY_UP || down & KEY_DOWN) menuCursor = 1 - menuCursor;
+                if (down & KEY_A) {
+                    if (menuCursor == 0) { uiMode = 1; invCursor = 0; }
+                    else {
+                        uiMode = 3;
+                        eqParty = 0;
+                        eqSlot = 0;
+                        eqPicking = false;
+                        eqHint[0] = '\0';
+                    }
+                }
+            }
+            uiSetMenu(menuCursor);
         }
 
         // INVENTORY MODE: the real party inventory (database items,
         // weapons, armors gained through events). Drawing is in ui.c.
         if (uiMode == 1) {
             if (down & KEY_B) {
-                uiMode = 0;
+                uiMode = 2;
             } else {
                 InvEntry inv[32];
                 int n = gamedataInventory(&gameState, inv, 32);
@@ -875,6 +906,88 @@ int main(void) {
                 }
                 uiSetInventory(names, counts, n, invCursor);
             }
+        }
+
+        if (uiMode == 3) {
+            int pc = gameState.partyCount;
+            if (pc < 1) pc = 1;
+            if (eqParty >= pc) eqParty = pc - 1;
+            int actorId = gameState.partyCount ? gameState.partyOrder[eqParty] : runtimePartyLeader(&gameState);
+            battleEnsureEquips(&gameState, actorId);
+
+            if (!eqPicking) {
+                if (down & KEY_B) uiMode = 2;
+                if (down & KEY_L || down & KEY_LEFT) eqParty = (eqParty + pc - 1) % pc;
+                if (down & KEY_R || down & KEY_RIGHT) eqParty = (eqParty + 1) % pc;
+                actorId = gameState.partyCount ? gameState.partyOrder[eqParty] : actorId;
+                battleEnsureEquips(&gameState, actorId);
+                if (down & KEY_UP) eqSlot = (eqSlot + 4) % 5;
+                if (down & KEY_DOWN) eqSlot = (eqSlot + 1) % 5;
+                if (down & KEY_A) {
+                    if (battleSlotLocked(&gameState, actorId, eqSlot))
+                        snprintf(eqHint, sizeof(eqHint), "slot is locked");
+                    else if (battleSlotSealed(&gameState, actorId, eqSlot))
+                        snprintf(eqHint, sizeof(eqHint), "slot is sealed");
+                    else {
+                        eqPickN = battleEquipChoices(&gameState, actorId, eqSlot, eqIds, eqKinds, 64);
+                        eqPick = 0;
+                        eqPicking = true;
+                        eqHint[0] = '\0';
+                    }
+                }
+            } else {
+                if (down & KEY_B) eqPicking = false;
+                if (eqPickN > 0) {
+                    if (down & KEY_UP) eqPick = (eqPick + eqPickN - 1) % eqPickN;
+                    if (down & KEY_DOWN) eqPick = (eqPick + 1) % eqPickN;
+                    if (down & KEY_A && eqPick < eqPickN) {
+                        int item = eqIds[eqPick];
+                        if (item == 0 || battleCanEquip(&gameState, actorId, eqKinds[eqPick], item)) {
+                            if (battleChangeEquip(&gameState, actorId, eqSlot, item, true))
+                                snprintf(eqHint, sizeof(eqHint), item ? "equipped" : "unequipped");
+                            else
+                                snprintf(eqHint, sizeof(eqHint), "can't equip that");
+                        } else snprintf(eqHint, sizeof(eqHint), "can't equip that");
+                        eqPicking = false;
+                    }
+                }
+            }
+
+            EquipView view;
+            memset(&view, 0, sizeof(view));
+            view.actorName = actorName(&gameState, actorId);
+            view.partyIndex = eqParty;
+            view.partyCount = pc;
+            view.slotCursor = eqSlot;
+            view.picking = eqPicking;
+            view.pickCount = eqPickN;
+            view.pickCursor = eqPick;
+            view.hint = eqHint;
+            for (int i = 0; i < 5; i++) {
+                int id = battleEquipId(&gameState, actorId, i);
+                view.slotNames[i] = battleEquipSlotName(i);
+                view.slotItems[i] = id ? gamedataName(i == 0 ? DB_WEAPON : DB_ARMOR, id) : "-";
+                view.slotLocked[i] = battleSlotLocked(&gameState, actorId, i);
+                view.slotSealed[i] = battleSlotSealed(&gameState, actorId, i);
+            }
+            for (int p = 0; p < 8; p++) view.stats[p] = view.preview[p] = battleActorParam(&gameState, actorId, p);
+            if (eqPicking) {
+                for (int i = 0; i < eqPickN; i++)
+                    eqPickNames[i] = eqIds[i] ? gamedataName((DbKind)eqKinds[i], eqIds[i]) : "(unequip)";
+                view.pickNames = eqPickNames;
+                // Preview stats for the highlighted item without committing.
+                int old = battleEquipId(&gameState, actorId, eqSlot);
+                int want = eqIds[eqPick];
+                if (want != old) {
+                    int16_t snap[5];
+                    ActorState *ac = actorGet(&gameState, actorId);
+                    for (int i = 0; i < 5; i++) snap[i] = ac ? ac->equips[i] : 0;
+                    battleChangeEquip(&gameState, actorId, eqSlot, want, false);
+                    for (int p = 0; p < 8; p++) view.preview[p] = battleActorParam(&gameState, actorId, p);
+                    if (ac) for (int i = 0; i < 5; i++) ac->equips[i] = snap[i];
+                }
+            }
+            uiSetEquip(&view);
         }
 
         // --- events: run scripts, then service their requests ---
@@ -1024,6 +1137,8 @@ int main(void) {
                 : eventsMessageOpen() ? UI_MODE_MESSAGE
                 : inCombat ? UI_MODE_BATTLE
                 : (uiMode == 1) ? UI_MODE_INVENTORY
+                : (uiMode == 2) ? UI_MODE_MENU
+                : (uiMode == 3) ? UI_MODE_EQUIP
                 : UI_MODE_FIELD);
 
         if (eventsMessageOpen()) {
@@ -1042,9 +1157,9 @@ int main(void) {
             ActorState *ld = leader ? actorGet(&gameState, leader) : NULL;
             uiSetVitals(leader ? actorName(&gameState, leader) : "",
                         battleTerm("termHp", "HP"), ld ? ld->hp : 0,
-                        ld ? actorParam(&gameState, leader, 0) : 1,
+                        ld ? battleActorParam(&gameState, leader, 0) : 1,
                         battleTerm("termMp", "MP"), ld ? ld->mp : 0,
-                        ld ? actorParam(&gameState, leader, 1) : 1);
+                        ld ? battleActorParam(&gameState, leader, 1) : 1);
         }
         uiSetPos(px, py);
         uiSetStatus(eventsDebugStatus());
@@ -1122,6 +1237,21 @@ int main(void) {
 
             // Event pictures sit above the map, below the screen tint.
             picturesDraw(camX, camY, px, py, mapW, mapH);
+
+            scriptTickLights();
+            if (lightsMapDark()) {
+                float ptx = px + 0.5f, pty = py + 0.5f;
+                int x0 = camX / TS, y0 = camY / TS;
+                for (int ty = y0; ty <= y0 + 11 && ty < mapH; ty++) {
+                    for (int tx = x0; tx <= x0 + 17 && tx < mapW; tx++) {
+                        int dark = lightsDarknessAt(tx + 0.5f, ty + 0.5f, &gameState,
+                                                    (uint16_t)curMapId, ptx, pty);
+                        if (dark <= 0) continue;
+                        C2D_DrawRectSolid(tx * TS - camX, ty * TS - camY, 0.85f,
+                                          TS, TS, C2D_Color32(0, 0, 0, dark));
+                    }
+                }
+            }
 
             // Tint Screen (223): approximate with a translucent overlay.
             int tr, tg, tb, tgray;

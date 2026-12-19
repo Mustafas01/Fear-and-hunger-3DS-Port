@@ -22,4 +22,7 @@ bool saveRead(const char *root, int slot, GameState *state, SaveMeta *meta);
 // Host self-test using invented state. root is a writable directory.
 bool saveSelfTest(const char *root);
 
+// Plugin/script runtime is stored after the Milestone 1 actor block (save v2).
+// Version 1 files still load.
+
 #endif

@@ -81,6 +81,20 @@ void battleForceAction(int subjectType, int subjectId, int skillId, int targetIn
 // the party leader. Returns a short message for the log.
 const char *battleFieldUse(GameState *s, int kind, int id);
 
+// Equipment (Scene_Equip). Slot 0..4 = weapon, shield, head, body, accessory.
+void battleEnsureEquips(GameState *s, int actorId);
+int  battleActorParam(GameState *s, int actorId, int param);  // includes gear
+int  battleEquipId(GameState *s, int actorId, int slot);
+bool battleSlotLocked(GameState *s, int actorId, int slot);
+bool battleSlotSealed(GameState *s, int actorId, int slot);
+bool battleCanEquip(GameState *s, int actorId, int kind, int itemId);
+// Equip / unequip (itemId 0 unequips). trade=true moves items through the bag.
+bool battleChangeEquip(GameState *s, int actorId, int slot, int itemId, bool trade);
+int  battleEquipChoices(GameState *s, int actorId, int slot, int *ids, int *kinds, int max);
+const char *battleEquipSlotName(int slot);
+// Event command 319: [actorId, slotId 1..5, itemId]
+void battleEventChangeEquip(GameState *s, int actorId, int slotId, int itemId);
+
 // The game's own text for a System.json term (e.g. "termHp").
 const char *battleTerm(const char *key, const char *fallback);
 
