@@ -3,6 +3,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -58,3 +59,75 @@ jobs:
             fear_map.3dsx
             fear_map.cia
           if-no-files-found: error
+
+  publish-latest:
+    name: Release Latest
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: [host-qa, build-3ds]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-latest
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download 3DS build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: fear_map-3ds
+      - name: Publish rolling latest prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          test -f fear_map.cia
+          test -f fear_map.3dsx
+          ls -l fear_map.cia fear_map.3dsx
+
+          cat > release-notes.md <<'EOF'
+          Rolling prerelease of the latest `main` build of the Fear & Hunger 3DS homebrew engine.
+
+          This release contains **only** the open-source 3DS homebrew engine binaries (`fear_map.cia` and `fear_map.3dsx`). It does **not** include any copyrighted Fear & Hunger game assets such as maps, dialogue, images, audio, or database text.
+
+          Convert data from your own legally purchased copy of the game and place it on the SD card under `sdmc:/3ds/fearmap/`.
+
+          Direct CIA URL for FBI Remote Install:
+
+          https://github.com/Mustafas01/Fear-and-hunger-3DS-Port/releases/download/latest/fear_map.cia
+
+          Homebrew Launcher binary:
+
+          https://github.com/Mustafas01/Fear-and-hunger-3DS-Port/releases/download/latest/fear_map.3dsx
+          EOF
+
+          TAG=latest
+
+          # Move the rolling tag to this commit when it already exists.
+          # gh release create will create the tag on the first publish.
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            gh api \
+              --method PATCH \
+              "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" \
+              -f sha="${GITHUB_SHA}" \
+              -F force=true
+          fi
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" fear_map.cia fear_map.3dsx --clobber
+            gh release edit "${TAG}" \
+              --title "Latest (rolling prerelease)" \
+              --notes-file release-notes.md \
+              --prerelease \
+              --target "${GITHUB_SHA}"
+          else
+            gh release create "${TAG}" fear_map.cia fear_map.3dsx \
+              --title "Latest (rolling prerelease)" \
+              --notes-file release-notes.md \
+              --prerelease \
+              --target "${GITHUB_SHA}"
+          fi
+
+          gh release view "${TAG}" --json tagName,isPrerelease,targetCommitish,assets \
+            --jq '{tagName,isPrerelease,targetCommitish,assets:[.assets[].name]}'
