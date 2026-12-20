@@ -3,19 +3,25 @@ out/
 output/
 sdmc/
 fearmap/
+source/out/
 *.t3x
 *.bnr
 *.icn
+*_tmp.png
 report*.txt
 fbi_qr.png
 title_preview.png
+*.sav
 
 # --- Build products ---
 build/
+build.log
 *.3dsx
 *.elf
 *.smdh
 *.cia
+*.map
+*.lst
 romfs/
 
 # --- Tools you download yourself (not ours to redistribute) ---

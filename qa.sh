@@ -42,6 +42,17 @@ fi
 if grep -n 'sdmc/3ds/fearmap' tests/*.c >/dev/null; then
     fail "host tests must not load converted game data from sdmc/"
 fi
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    tracked_data=$(git ls-files -- sdmc out output fearmap source/out build \
+        fear_map.3dsx fear_map.cia fear_map.elf build.log \
+        cia/banner.bnr cia/icon.icn cia/makerom.exe cia/bannertool.exe)
+    if [ -n "$tracked_data" ]; then
+        fail "converted game data or ignored build artifacts are tracked"
+    fi
+    if git ls-files | grep -E '\.(t3x|3dsx|cia|elf)$' >/dev/null; then
+        fail "converted textures or 3DS build products are tracked"
+    fi
+fi
 echo "hygiene ok"
 
 echo "== host modules =="
