@@ -124,6 +124,13 @@ const char *eventsGameOverCause(void); // e.g. "common event 35 on map 73"
 void eventsReset(void);
 // Tint Screen (223): r, g, b in -255..255, gray 0..255.
 void eventsGetTint(int *r, int *g, int *b, int *gray);
+bool eventsLoadAnimations(const char *dir);
+bool eventsPlayerTransparent(void);
+bool eventsMenuEnabled(void);
+int  eventsGetFadeAlpha(void);
+bool eventsGetFlash(int *r, int *g, int *b, int *alpha);
+int  eventsGetShakeX(void);
+bool eventsGetTimer(int *seconds);
 
 // Gab window lines (YEP_GabWindow plugin commands) are sent here.
 void eventsSetGabHandler(void (*fn)(const char *text));

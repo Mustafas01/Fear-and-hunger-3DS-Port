@@ -993,6 +993,35 @@ static void ensureEquips(GameState *s, int actorId) {
 
 void battleEnsureEquips(GameState *s, int actorId) { ensureEquips(s, actorId); }
 
+bool battleActorHasSkill(GameState *s, int actorId, int skillId) {
+    if (!s || actorId < 1 || actorId > FH_MAX_ACTORS || skillId <= 0) return false;
+    ActorState *a = actorGet(s, actorId);
+    if (!a) return false;
+    if (skillId < 512 && ((a->forgotten[skillId >> 3] >> (skillId & 7)) & 1)) return false;
+    if (skillId < 512 && ((a->learned[skillId >> 3] >> (skillId & 7)) & 1)) return true;
+    const ActorDef *d = actorDef(actorId);
+    for (int i = 0; d && i < d->nLearn; i++)
+        if (d->learnSk[i] == skillId && d->learnLv[i] <= a->level) return true;
+    return false;
+}
+
+bool battleActorHasWeapon(GameState *s, int actorId, int weaponId) {
+    if (!s || actorId < 1 || actorId > FH_MAX_ACTORS || weaponId <= 0) return false;
+    ensureEquips(s, actorId);
+    ActorState *a = actorGet(s, actorId);
+    return a && a->equips[0] == weaponId;
+}
+
+bool battleActorHasArmor(GameState *s, int actorId, int armorId) {
+    if (!s || actorId < 1 || actorId > FH_MAX_ACTORS || armorId <= 0) return false;
+    ensureEquips(s, actorId);
+    ActorState *a = actorGet(s, actorId);
+    if (!a) return false;
+    for (int i = 1; i < 5; i++)
+        if (a->equips[i] == armorId) return true;
+    return false;
+}
+
 static int actorClassOf(int actorId) {
     if (actorId >= 1 && actorId <= FH_MAX_ACTORS && s_actorClass[actorId])
         return s_actorClass[actorId];

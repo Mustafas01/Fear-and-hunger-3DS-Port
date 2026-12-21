@@ -16,6 +16,7 @@ run in 124 MB mode (`APP_SYSTEM_MODE_EXT=124MB`) at 804 MHz with L2 cache on.
 - [ ] Missing `sdmc:/3ds/fearmap/` reports missing files on the amber status line, no hang
 - [ ] Boot time on Old 3DS is acceptable with `common_index.bin` present
 - [ ] Boot still works if `common_index.bin` is absent (FHEC scan fallback)
+- [ ] Boot log warns when `battle/animations.txt`, `battle/state_traits.txt`, `battle/class_equips.txt`, or `dspfirm.cdc` is missing, and the game still starts
 - [ ] New 3DS speed-up does not break Old 3DS timing
 
 ## Milestone 1 — field, battles, saves
@@ -42,6 +43,14 @@ run in 124 MB mode (`APP_SYSTEM_MODE_EXT=124MB`) at 804 MHz with L2 cache on.
 - [ ] Without `dspfirm.cdc`, the game runs in silence and does not freeze
 - [ ] Autorun and parallel common events fire from their switches
 - [ ] Calling a common event does not hitch for long on Old 3DS after the first parse
+
+## MV parity batch 1
+
+- [ ] Actor branches: Has Skill, Has Weapon, Has Armor, and class checks take the matching event path
+- [ ] Change Transparency hides the player sprite; Change Menu Access blocks SELECT until the menu is enabled again
+- [ ] Change Battle Back swaps the next fight's battlebacks
+- [ ] Fadeout / Fadein, Flash Screen, and Shake Screen play and wait when the event asks
+- [ ] Show Animation / Show Battle Animation play the exported SE and screen-flash cues from `battle/animations.txt`
 
 ## Old 3DS memory / texture stress
 

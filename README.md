@@ -20,10 +20,13 @@ It works like an RPG Maker MV runtime: a set of PC scripts converts the data fro
 **Events**
 - A resumable interpreter with one interpreter per parallel event, like MV
 - Conditional branches, loops, labels and common events
+- Actor branches for class, skill, weapon and armor, plus timer start/stop and timer branches
 - Switches, variables and self switches, with self switches tracked per map
 - Show Text and Show Choices, including the YEP message codes and speaker name boxes
 - The gab window and the name input, which uses the 3DS system keyboard
-- Pictures: show, move, tint and erase, plus screen tint
+- Pictures: show, move, tint and erase, plus screen tint, fade, flash and shake
+- Player transparency, menu lock, and Change Battle Back
+- Show Animation / Show Battle Animation play SE and screen-flash cues from `battle/animations.txt`
 - Party changes, actor names and sprites, items, gold, HP/MP/EXP/level/states
 - Game Over and Return to Title
 - Saving and loading four SD-card slots
@@ -52,6 +55,8 @@ It works like an RPG Maker MV runtime: a set of PC scripts converts the data fro
 - Memory guards that free textures on real hardware; New 3DS speed-up
 - Common events load on demand, so Old 3DS boot only reads a small trigger index
 - Runs as `.3dsx` (Homebrew Launcher) or `.cia` (installable through FBI)
+- Boot log warns when sidecar files or `dspfirm.cdc` are missing
+- `convert_all.py` runs the sidecar exporters in one step
 
 ## Status
 
@@ -108,7 +113,7 @@ Order matters: run `build_world.py` before `build_battle.py`, which adds battle 
 
 `export_common.py` rebuilds `common_compiled.bin` and writes `common_index.bin`. Existing `common_compiled.bin` files still load; the engine scans them at boot if the index is missing. Re-run the exporter for the faster Old 3DS startup.
 
-`export_animations.py` writes `battle/animations.txt`: each animation id, frame count, and its SE / flash timing cues. Display names and sprite frames are omitted. The 3DS engine can load this later for event codes 212 and 337.
+`export_animations.py` writes `battle/animations.txt`: each animation id, frame count, and its SE / flash timing cues. Display names and sprite frames are omitted. The engine loads this file for Show Animation (212) and Show Battle Animation (337).
 
 Copy everything in `out\` to the SD card at **`/3ds/fearmap/`**:
 
@@ -225,7 +230,8 @@ The engine follows RPG Maker MV's own rules: page selection, interpreter flow, m
 - Lighting needs `export_lights.py` (or `convert_all.py`); without `lights.txt` maps stay fully lit
 - Equipment restrictions need `export_equips.py` (or `convert_all.py`); without those files any class can wear any item
 - Audio needs `export_audio.py` (or `convert_all.py`) and `dspfirm.cdc`; missing files or a missing DSP firmware dump play silence
-- Show Animation / Show Battle Animation cues export to `battle/animations.txt` for a later engine pass
+- Show Animation plays exported SE and screen-flash cues; animation sprites are not drawn
+- Boot logs missing `animations.txt`, `state_traits.txt`, `class_equips.txt`, and `dspfirm.cdc`; the game continues
 - Desktop-only plugins (Steam achievements, FilterController shaders) are ignored so events keep running
 
 ## Credits
