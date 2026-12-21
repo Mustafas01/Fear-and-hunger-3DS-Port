@@ -42,6 +42,9 @@ fi
 if grep -n 'sdmc/3ds/fearmap' tests/*.c >/dev/null; then
     fail "host tests must not load converted game data from sdmc/"
 fi
+if grep -n 'sdmc/3ds/fearmap' tests/test_*.py >/dev/null; then
+    fail "python tests must not load converted game data from sdmc/"
+fi
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     tracked_data=$(git ls-files -- sdmc out output fearmap source/out build \
         fear_map.3dsx fear_map.cia fear_map.elf build.log \
@@ -102,5 +105,11 @@ for f in source/main.c source/ui.c source/pictures.c source/charsprites.c \
 done
 echo "-- syntax source/audio.c (__3DS__)"
 $CC -Wall -Wextra -Werror -fsyntax-only -D__3DS__ $STUB source/audio.c
+
+echo "== python tests =="
+if ! command -v python3 >/dev/null 2>&1; then
+    fail "python3 is required for the conversion-pipeline tests"
+fi
+python3 -m unittest discover -s tests -p 'test_*.py' -v
 
 echo "QA PASSED"
