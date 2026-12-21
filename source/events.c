@@ -958,6 +958,14 @@ static float s_shakePhase;
 static int s_shakeX;
 static bool s_timerActive;
 static int s_timerFrames;
+static bool s_saveEnabled = true;
+static char s_actorNick[FH_MAX_ACTORS + 1][32];
+static int  s_weatherType, s_weatherTargetType;
+static float s_weatherPower, s_weatherTargetPower;
+static int  s_weatherDur;
+static float s_scrollX, s_scrollY;
+static int  s_scrollDir, s_scrollLeft;
+static float s_scrollSpeed;
 
 #define FH_MAX_ANIMS 512
 typedef struct {
@@ -1013,6 +1021,19 @@ bool eventsGetTimer(int *seconds) {
     if (!s_timerActive) return false;
     if (seconds) *seconds = s_timerFrames > 0 ? (s_timerFrames + 59) / 60 : 0;
     return true;
+}
+bool eventsSaveEnabled(void) { return s_saveEnabled; }
+const char *eventsActorNickname(int actorId) {
+    if (actorId < 1 || actorId > FH_MAX_ACTORS) return "";
+    return s_actorNick[actorId];
+}
+void eventsGetWeather(int *type, int *power) {
+    if (type) *type = s_weatherType;
+    if (power) *power = (int)(s_weatherPower + 0.5f);
+}
+void eventsGetScrollOffset(int *ox, int *oy) {
+    if (ox) *ox = (int)s_scrollX;
+    if (oy) *oy = (int)s_scrollY;
 }
 
 static void triggerFlash(int r, int g, int b, int a, int dur) {
@@ -1135,6 +1156,24 @@ static void updateScreenFx(void) {
         s_shakeX = 0;
     }
     if (s_timerActive && s_timerFrames > 0) s_timerFrames--;
+    if (s_weatherDur > 0) {
+        s_weatherPower += (s_weatherTargetPower - s_weatherPower) / (float)s_weatherDur;
+        s_weatherDur--;
+        if (s_weatherDur <= 0) {
+            s_weatherPower = s_weatherTargetPower;
+            s_weatherType = s_weatherTargetType;
+        }
+    }
+    if (s_scrollLeft > 0) {
+        float step = s_scrollSpeed;
+        if (step > (float)s_scrollLeft) step = (float)s_scrollLeft;
+        if (s_scrollDir == 2) s_scrollY += step;
+        else if (s_scrollDir == 8) s_scrollY -= step;
+        else if (s_scrollDir == 4) s_scrollX -= step;
+        else if (s_scrollDir == 6) s_scrollX += step;
+        s_scrollLeft -= (int)(step + 0.5f);
+        if (s_scrollLeft < 0) s_scrollLeft = 0;
+    }
 }
 
 static MapEvent *findMapEvent(uint16_t id);
@@ -1296,6 +1335,14 @@ void eventsReset(void) {
     s_shakePhase = 0.0f;
     s_timerActive = false;
     s_timerFrames = 0;
+    s_saveEnabled = true;
+    memset(s_actorNick, 0, sizeof(s_actorNick));
+    s_weatherType = s_weatherTargetType = 0;
+    s_weatherPower = s_weatherTargetPower = 0.0f;
+    s_weatherDur = 0;
+    s_scrollX = s_scrollY = 0.0f;
+    s_scrollDir = s_scrollLeft = 0;
+    s_scrollSpeed = 0.0f;
     s_gameOver = s_toTitle = false;
     s_gameOverWho[0] = '\0';
     s_gabText[0] = '\0';
@@ -1683,9 +1730,11 @@ static void step(GameState *s) {
         }
         break;
     }
-    case 113: {   // Break Loop: past the next Repeat at a shallower indent
+    case 113: {   // Break Loop: past the next Repeat at a shallower indent (or exit if none, matching MV)
+        uint32_t nextPc = f->count;
         for (uint32_t j = f->pc; j < f->count; j++)
-            if (f->cmds[j].code == 413 && f->cmds[j].indent < ind) { f->pc = j + 1; break; }
+            if (f->cmds[j].code == 413 && f->cmds[j].indent < ind) { nextPc = j + 1; break; }
+        f->pc = nextPc;
         break;
     }
     case 115:     // Exit Event Processing
@@ -1893,8 +1942,60 @@ static void step(GameState *s) {
             }
         }
         break;
+    case 134:     // Change Save Access [0=disable / 1=enable]
+        if (c->paramCount >= 1) s_saveEnabled = (c->params[0] != 0);
+        break;
     case 135:     // Change Menu Access [0=disable / 1=enable]
         if (c->paramCount >= 1) s_menuEnabled = (c->params[0] != 0);
+        break;
+    case 204: {   // Scroll Map [direction(2/4/6/8), distance(tiles), speed(1..6)]
+        if (c->paramCount >= 3) {
+            int d = c->params[0];
+            int dist = c->params[1];
+            int spd = c->params[2];
+            if (dist > 0 && (d == 2 || d == 4 || d == 6 || d == 8)) {
+                static const float kSpd[7] = { 1.0f, 1.0f, 2.0f, 3.0f, 4.0f, 6.0f, 8.0f };
+                s_scrollDir = d;
+                s_scrollLeft = dist * 48;
+                s_scrollSpeed = kSpd[spd < 1 ? 1 : (spd > 6 ? 6 : spd)];
+            }
+        }
+        break;
+    }
+    case 236: {   // Set Weather Effect [type, power, duration, wait]
+        int wtype = 0;
+        if (c->str) {
+            if (!strcmp(c->str, "rain")) wtype = 1;
+            else if (!strcmp(c->str, "storm")) wtype = 2;
+            else if (!strcmp(c->str, "snow")) wtype = 3;
+        }
+        int power = c->paramCount >= 2 ? c->params[1] : 0;
+        if (power < 0) power = 0;
+        if (power > 9) power = 9;
+        if (wtype == 0) power = 0;
+        int dur = c->paramCount >= 3 ? c->params[2] : 0;
+        if (wtype != 0) s_weatherType = wtype;
+        s_weatherTargetType = wtype;
+        s_weatherTargetPower = (float)power;
+        if (dur <= 0) {
+            s_weatherType = wtype;
+            s_weatherPower = (float)power;
+            s_weatherDur = 0;
+        } else {
+            s_weatherDur = dur;
+            if (c->paramCount >= 4 && c->params[3]) {
+                I->wait = W_FRAMES;
+                I->waitFrames = dur;
+            }
+        }
+        break;
+    }
+    case 324:     // Change Nickname [actorId, nickname]
+        if (c->paramCount >= 1 && c->str) {
+            int aid = c->params[0];
+            if (aid >= 1 && aid <= FH_MAX_ACTORS)
+                snprintf(s_actorNick[aid], sizeof(s_actorNick[0]), "%s", c->str);
+        }
         break;
     case 211:     // Change Transparency [0=transparent / 1=normal]
         if (c->paramCount >= 1) s_playerTransparent = (c->params[0] == 0);

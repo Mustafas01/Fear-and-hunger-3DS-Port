@@ -631,7 +631,11 @@ int main(void) {
 
     int walkAnim = 0;
     int tick = 0;
-    int uiMode = 0;       // 0 = field, 1 = inventory, 2 = menu, 3 = equip
+    int uiMode = 0;       // 0 = field, 1 = inventory, 2 = menu, 3 = equip, 4 = skills, 5 = status
+    int skParty = 0, skCursor = 0, skTarget = 0;
+    bool skTargeting = false;
+    char skHint[64] = "";
+    int stParty = 0;
     int invCursor = 0;
     int menuCursor = 0;
     int eqParty = 0, eqSlot = 0, eqPick = 0;
@@ -689,7 +693,8 @@ int main(void) {
             for (int i = 0; i < FH_SAVE_SLOTS; i++) used[i] = saveSlotExists(i);
             if (down & KEY_UP) saveCursor = (saveCursor + FH_SAVE_SLOTS - 1) % FH_SAVE_SLOTS;
             if (down & KEY_DOWN) saveCursor = (saveCursor + 1) % FH_SAVE_SLOTS;
-            if (down & KEY_LEFT || down & KEY_RIGHT) saveUi = saveUi == 1 ? 2 : 1;
+            if ((down & KEY_LEFT || down & KEY_RIGHT) && eventsSaveEnabled())
+                saveUi = saveUi == 1 ? 2 : 1;
             if (down & KEY_B) {
                 if (eventsPendingSave()) eventsSaveDone();
                 saveUi = 0;
@@ -782,7 +787,7 @@ int main(void) {
 
 
         if (down & KEY_START && !inCombat && !eventsBusy()) {
-            saveUi = 1;
+            saveUi = eventsSaveEnabled() ? 1 : 2;
             saveCursor = 0;
             saveStatus[0] = '\0';
         }
@@ -879,19 +884,140 @@ int main(void) {
         if (uiMode == 2) {
             if (down & KEY_B) uiMode = 0;
             else {
-                if (down & KEY_UP || down & KEY_DOWN) menuCursor = 1 - menuCursor;
+                if (down & KEY_UP)   menuCursor = (menuCursor + 3) % 4;
+                if (down & KEY_DOWN) menuCursor = (menuCursor + 1) % 4;
                 if (down & KEY_A) {
                     if (menuCursor == 0) { uiMode = 1; invCursor = 0; }
-                    else {
-                        uiMode = 3;
-                        eqParty = 0;
-                        eqSlot = 0;
-                        eqPicking = false;
-                        eqHint[0] = '\0';
+                    else if (menuCursor == 1) {
+                        uiMode = 4; skParty = 0; skCursor = 0; skTarget = 0;
+                        skTargeting = false; skHint[0] = '\0';
+                    } else if (menuCursor == 2) {
+                        uiMode = 3; eqParty = 0; eqSlot = 0;
+                        eqPicking = false; eqHint[0] = '\0';
+                    } else {
+                        uiMode = 5; stParty = 0;
                     }
                 }
             }
             uiSetMenu(menuCursor);
+        }
+
+        if (uiMode == 4) {
+            int pcount = gameState.partyCount > 0 ? gameState.partyCount : 1;
+            if (skParty >= pcount) skParty = 0;
+            int actorId = gameState.partyCount > 0 ? gameState.partyOrder[skParty] : 1;
+            ActorState *ac = actorGet(&gameState, actorId);
+            int skIds[64];
+            int nSk = battleActorSkills(&gameState, actorId, skIds, 64);
+            if (skCursor >= nSk) skCursor = nSk > 0 ? nSk - 1 : 0;
+
+            if (!skTargeting) {
+                if (down & KEY_B) uiMode = 2;
+                else if (down & KEY_L) { skParty = (skParty + pcount - 1) % pcount; skCursor = 0; skHint[0] = '\0'; }
+                else if (down & KEY_R) { skParty = (skParty + 1) % pcount; skCursor = 0; skHint[0] = '\0'; }
+                else if (nSk > 0) {
+                    if (down & KEY_UP)   skCursor = (skCursor + nSk - 1) % nSk;
+                    if (down & KEY_DOWN) skCursor = (skCursor + 1) % nSk;
+                    if (down & KEY_A) {
+                        int mpC = 0, tpC = 0, occ = 0, scp = 0;
+                        battleSkillInfo(skIds[skCursor], NULL, &mpC, &tpC, &occ, &scp);
+                        if (occ == 1 || occ == 3) {
+                            snprintf(skHint, sizeof(skHint), "Cannot use in menu");
+                        } else if (ac && (ac->mp < mpC || ac->tp < tpC)) {
+                            snprintf(skHint, sizeof(skHint), "Not enough MP/TP");
+                        } else if ((scp == 7 || scp == 9) && pcount > 1) {
+                            skTargeting = true;
+                            skTarget = skParty;
+                        } else {
+                            snprintf(skHint, sizeof(skHint), "%s",
+                                     battleFieldSkillUse(&gameState, actorId, skIds[skCursor], actorId));
+                            if (eventsBusy()) uiMode = 0;
+                        }
+                    }
+                }
+            } else {
+                if (down & KEY_B) skTargeting = false;
+                else if (down & KEY_UP)   skTarget = (skTarget + pcount - 1) % pcount;
+                else if (down & KEY_DOWN) skTarget = (skTarget + 1) % pcount;
+                else if (down & KEY_A && nSk > 0) {
+                    int tid = gameState.partyCount > 0 ? gameState.partyOrder[skTarget] : actorId;
+                    snprintf(skHint, sizeof(skHint), "%s",
+                             battleFieldSkillUse(&gameState, actorId, skIds[skCursor], tid));
+                    skTargeting = false;
+                    if (eventsBusy()) uiMode = 0;
+                }
+            }
+
+            static const char *sNames[64];
+            static int sMp[64];
+            static bool sOk[64];
+            static const char *tNames[8];
+            static int tHp[8], tMhp[8];
+            for (int i = 0; i < nSk; i++) {
+                int mpC = 0, tpC = 0, occ = 0, scp = 0;
+                const char *nm = "";
+                battleSkillInfo(skIds[i], &nm, &mpC, &tpC, &occ, &scp);
+                sNames[i] = nm;
+                sMp[i] = mpC;
+                sOk[i] = (occ == 0 || occ == 2) && ac && ac->mp >= mpC && ac->tp >= tpC;
+            }
+            for (int i = 0; i < pcount && i < 8; i++) {
+                int tid = gameState.partyCount > 0 ? gameState.partyOrder[i] : 1;
+                ActorState *ta = actorGet(&gameState, tid);
+                tNames[i] = actorName(&gameState, tid);
+                tHp[i] = ta ? ta->hp : 0;
+                tMhp[i] = battleActorParam(&gameState, tid, 0);
+            }
+            SkillsView sv;
+            memset(&sv, 0, sizeof(sv));
+            sv.actorName = actorName(&gameState, actorId);
+            sv.partyIndex = skParty; sv.partyCount = pcount;
+            sv.mp = ac ? ac->mp : 0;
+            sv.maxMp = battleActorParam(&gameState, actorId, 1);
+            sv.tp = ac ? ac->tp : 0;
+            sv.skillNames = sNames; sv.mpCosts = sMp; sv.usable = sOk;
+            sv.skillCount = nSk; sv.skillCursor = skCursor;
+            sv.targeting = skTargeting;
+            sv.targetNames = tNames; sv.targetHp = tHp; sv.targetMaxHp = tMhp;
+            sv.targetCount = pcount; sv.targetCursor = skTarget;
+            sv.hint = skHint;
+            uiSetSkills(&sv);
+        }
+
+        if (uiMode == 5) {
+            int pcount = gameState.partyCount > 0 ? gameState.partyCount : 1;
+            if (stParty >= pcount) stParty = 0;
+            if (down & KEY_B) uiMode = 2;
+            else if (down & KEY_L) stParty = (stParty + pcount - 1) % pcount;
+            else if (down & KEY_R) stParty = (stParty + 1) % pcount;
+
+            int actorId = gameState.partyCount > 0 ? gameState.partyOrder[stParty] : 1;
+            battleEnsureEquips(&gameState, actorId);
+            ActorState *ac = actorGet(&gameState, actorId);
+            StatusView sv;
+            memset(&sv, 0, sizeof(sv));
+            sv.actorName = actorName(&gameState, actorId);
+            sv.nickname = eventsActorNickname(actorId);
+            sv.partyIndex = stParty; sv.partyCount = pcount;
+            sv.level = ac ? ac->level : 1;
+            sv.exp = ac ? ac->exp : 0;
+            sv.hp = ac ? ac->hp : 0;
+            sv.maxHp = battleActorParam(&gameState, actorId, 0);
+            sv.mp = ac ? ac->mp : 0;
+            sv.maxMp = battleActorParam(&gameState, actorId, 1);
+            sv.tp = ac ? ac->tp : 0;
+            for (int i = 0; i < 8; i++) sv.stats[i] = battleActorParam(&gameState, actorId, i);
+            for (int i = 0; i < 5; i++) {
+                int eid = battleEquipId(&gameState, actorId, i);
+                sv.equipNames[i] = eid ? gamedataName(i == 0 ? DB_WEAPON : DB_ARMOR, eid) : "-";
+            }
+            for (int sid = 1; sid < FH_MAX_STATES && sv.stateCount < 6; sid++) {
+                if (actorHasState(&gameState, actorId, sid)) {
+                    const char *sn = battleStateName(sid);
+                    if (sn) sv.stateNames[sv.stateCount++] = sn;
+                }
+            }
+            uiSetStatusScreen(&sv);
         }
 
         // INVENTORY MODE: the real party inventory (database items,
@@ -1170,6 +1296,8 @@ int main(void) {
                 : (uiMode == 1) ? UI_MODE_INVENTORY
                 : (uiMode == 2) ? UI_MODE_MENU
                 : (uiMode == 3) ? UI_MODE_EQUIP
+                : (uiMode == 4) ? UI_MODE_SKILLS
+                : (uiMode == 5) ? UI_MODE_STATUS
                 : UI_MODE_FIELD);
 
         if (eventsMessageOpen()) {
@@ -1235,7 +1363,12 @@ int main(void) {
             battlegfxDraw();          // battle background + enemies
             picturesDraw(camX, camY, px, py, mapW, mapH);
         } else if (ok && !gameOver) {
-            camX += eventsGetShakeX();
+            {
+                int sox = 0, soy = 0;
+                eventsGetScrollOffset(&sox, &soy);
+                camX += sox + eventsGetShakeX();
+                camY += soy;
+            }
             drawLayers(camX, camY, 0);
 
             int pattern = moving
@@ -1295,6 +1428,27 @@ int main(void) {
             } else if (avg > 0) {
                 int a = avg > 255 ? 255 : avg;
                 C2D_DrawRectSolid(0, 0, 0.9f, 400, 240, C2D_Color32(255, 255, 255, a / 2));
+            }
+        }
+
+        // Weather Effect (236): lightweight streaks/flakes (zero VRAM).
+        {
+            int wtype = 0, wpow = 0;
+            eventsGetWeather(&wtype, &wpow);
+            if (wtype > 0 && wpow > 0 && !inCombat) {
+                static u32 wFrame = 0;
+                wFrame++;
+                int count = wpow * 6;
+                u32 wcol = (wtype == 3) ? C2D_Color32(235, 240, 255, 190)
+                                        : C2D_Color32(180, 205, 235, wtype == 2 ? 175 : 130);
+                for (int i = 0; i < count; i++) {
+                    u32 h = (u32)(i * 2654435761u);
+                    int sx = (int)((h + wFrame * (wtype == 2 ? 7u : (wtype == 1 ? 3u : 1u))) % 400u);
+                    int sy = (int)(((h >> 8) + wFrame * (wtype == 3 ? 2u : 9u)) % 240u);
+                    float rw = (wtype == 3) ? 2.5f : 1.5f;
+                    float rh = (wtype == 3) ? 2.5f : (wtype == 2 ? 16.0f : 10.0f);
+                    C2D_DrawRectSolid((float)sx, (float)sy, 0.88f, rw, rh, wcol);
+                }
             }
         }
 

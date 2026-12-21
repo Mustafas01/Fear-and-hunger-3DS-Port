@@ -15,7 +15,9 @@ typedef enum {
     UI_MODE_BATTLE,
     UI_MODE_SAVE,
     UI_MODE_MENU,
-    UI_MODE_EQUIP
+    UI_MODE_EQUIP,
+    UI_MODE_SKILLS,
+    UI_MODE_STATUS
 } UIMode;
 
 // Call once after C2D_Prepare(). Returns false if the font/target failed.
@@ -60,7 +62,7 @@ void uiSetBattle(const BattleView* view);
 // Save / load slot picker. mode 0 = save, 1 = load. used[i] marks occupied slots.
 void uiSetSave(int mode, int cursor, const bool* used, int slots, const char* status);
 
-// Field pause menu (SELECT): Items / Equip.
+// Field pause menu (SELECT): Items / Skills / Equip / Status.
 void uiSetMenu(int cursor);
 
 // Party equipment screen.
@@ -78,6 +80,37 @@ typedef struct {
     const char *hint;
 } EquipView;
 void uiSetEquip(const EquipView *view);
+
+// Party skills screen (Menu -> Skills).
+typedef struct {
+    const char *actorName;
+    int partyIndex, partyCount;
+    int mp, maxMp, tp;
+    const char *const *skillNames;
+    const int *mpCosts;
+    const bool *usable;
+    int skillCount, skillCursor;
+    bool targeting;
+    const char *const *targetNames;
+    const int *targetHp, *targetMaxHp;
+    int targetCount, targetCursor;
+    const char *hint;
+} SkillsView;
+void uiSetSkills(const SkillsView *view);
+
+// Party status screen (Menu -> Status).
+typedef struct {
+    const char *actorName;
+    const char *nickname;
+    int partyIndex, partyCount;
+    int level, exp;
+    int hp, maxHp, mp, maxMp, tp;
+    int stats[8];
+    const char *equipNames[5];
+    const char *stateNames[6];
+    int stateCount;
+} StatusView;
+void uiSetStatusScreen(const StatusView *view);
 
 // Draws the whole bottom screen. Call between C3D_FrameBegin/End,
 // AFTER drawing the top screen.
