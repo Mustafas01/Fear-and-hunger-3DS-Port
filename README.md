@@ -91,18 +91,32 @@ py export_lights.py   "GAME/www/data" out        :: TerraxLighting notes -> maps
 py export_equips.py   "GAME/www/data" out/battle :: class equip types, two-handed seals, locked slots
 py export_common.py   "GAME/www/data" out        :: common events + boot index
 py export_audio.py    "GAME" out                 :: BGM/BGS/ME/SE, system cues, map autoplay
+py export_animations.py "GAME/www/data" out/battle :: SE and flash cues for Show Animation
 ```
 
-Order matters: run `build_world.py` before `build_battle.py`, which adds battle backgrounds to each map folder. Run `export_audio.py` after the maps exist so each `maps/MapNNN/` folder gets `audio.txt`. `build_events.py` has to sit next to these scripts because they import it.
+The sidecar exporters can also be run together. `convert_all.py` accepts the game root, finds `www/data` or `data`, and writes the same files in the right folders:
+
+```bat
+py convert_all.py "GAME" out
+py convert_all.py "GAME" out --skip-audio
+py convert_all.py "GAME" out --check-only
+```
+
+`--skip-audio` leaves audio conversion for a later pass. `--check-only` verifies an existing `out` folder and exits non-zero if a required sidecar is missing.
+
+Order matters: run `build_world.py` before `build_battle.py`, which adds battle backgrounds to each map folder. Run `export_audio.py` (or `convert_all.py` without `--skip-audio`) after the maps exist so each `maps/MapNNN/` folder gets `audio.txt`. `build_events.py` has to sit next to these scripts because they import it.
 
 `export_common.py` rebuilds `common_compiled.bin` and writes `common_index.bin`. Existing `common_compiled.bin` files still load; the engine scans them at boot if the index is missing. Re-run the exporter for the faster Old 3DS startup.
+
+`export_animations.py` writes `battle/animations.txt`: each animation id, frame count, and its SE / flash timing cues. Display names and sprite frames are omitted. The 3DS engine can load this later for event codes 212 and 337.
 
 Copy everything in `out\` to the SD card at **`/3ds/fearmap/`**:
 
 ```
 sdmc:/3ds/fearmap/
-├── maps/MapNNN/        map.bin, flags.bin, events_compiled.bin, sheets.txt, battleback.txt, audio.txt
-├── tilesets/  characters/  pictures/  battle/  audio/
+├── maps/MapNNN/        map.bin, flags.bin, events_compiled.bin, sheets.txt, battleback.txt, audio.txt, lights.txt
+├── tilesets/  characters/  pictures/  audio/
+├── battle/             enemies, skills, traits, equips, animations.txt
 ├── common_compiled.bin  common_index.bin  actors.bin  actorchars.txt  start.txt
 ├── actors.txt items.txt weapons.txt armors.txt party.txt
 └── player.t3x player.bin title.t3x title.txt
@@ -207,10 +221,11 @@ The engine follows RPG Maker MV's own rules: page selection, interpreter flow, m
 
 ## Known issues
 
-- Death-resist traits need `export_traits.py` after a battle export; without `state_traits.txt`, a torso at 0 HP still falls immediately
-- Lighting needs `export_lights.py`; without `lights.txt` maps stay fully lit
-- Equipment restrictions need `export_equips.py`; without those files any class can wear any item
-- Audio needs `export_audio.py` and `dspfirm.cdc`; missing files or a missing DSP firmware dump play silence
+- Death-resist traits need `export_traits.py` (or `convert_all.py`) after a battle export; without `state_traits.txt`, a torso at 0 HP still falls immediately
+- Lighting needs `export_lights.py` (or `convert_all.py`); without `lights.txt` maps stay fully lit
+- Equipment restrictions need `export_equips.py` (or `convert_all.py`); without those files any class can wear any item
+- Audio needs `export_audio.py` (or `convert_all.py`) and `dspfirm.cdc`; missing files or a missing DSP firmware dump play silence
+- Show Animation / Show Battle Animation cues export to `battle/animations.txt` for a later engine pass
 - Desktop-only plugins (Steam achievements, FilterController shaders) are ignored so events keep running
 
 ## Credits

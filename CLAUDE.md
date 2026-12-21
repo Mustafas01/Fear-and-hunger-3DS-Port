@@ -46,8 +46,9 @@ Game_Character, Game_Action, BattleManager, Game_Troop).
   files must stay silent; never hang.
 - PC scripts: `build_world.py` (imports `build_events.py`), `build_battle.py`,
   `build_pictures.py`, `build_title.py`, `export_traits.py`, `export_lights.py`,
-  `export_equips.py`, `export_common.py`, `export_audio.py`, `fh_scope.py`
-  (feature-usage report), `cia/build_cia.sh`, `cia/serve_cia.py`.
+  `export_equips.py`, `export_common.py`, `export_audio.py`, `export_animations.py`,
+  `convert_all.py` (sidecar runner), `fh_scope.py` (feature-usage report),
+  `cia/build_cia.sh`, `cia/serve_cia.py`.
 
 ## Conventions
 - MV direction numbers (2/4/6/8) inside `events.c`; the port's own 0..3 (down, left, right,
