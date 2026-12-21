@@ -81,6 +81,7 @@ compile_run test_script_plugin tests/test_script_plugin.c
 compile_run test_equip tests/test_equip.c
 compile_run test_common_lazy tests/test_common_lazy.c
 compile_run test_audio tests/test_audio.c
+compile_run test_parity tests/test_parity.c
 
 echo "== vorbis parse =="
 if ! command -v ffmpeg >/dev/null 2>&1; then
@@ -111,5 +112,44 @@ if ! command -v python3 >/dev/null 2>&1; then
     fail "python3 is required for the conversion-pipeline tests"
 fi
 python3 -m unittest discover -s tests -p 'test_*.py' -v
+
+echo "== animations Python→C contract =="
+CONTRACT="$OUT/anim_contract"
+rm -rf "$CONTRACT"
+mkdir -p "$CONTRACT/data" "$CONTRACT/battle"
+python3 - "$CONTRACT" <<'PY'
+import json, os, sys
+root = sys.argv[1]
+# Invented animation names only; no game assets.
+anims = [
+    None,
+    {
+        "id": 7,
+        "name": "TestAnim",
+        "frames": [{}, {}, {}, {}, {}, {}],
+        "timings": [
+            {
+                "frame": 1,
+                "flashScope": 0,
+                "se": {"name": "TestSlash", "volume": 85, "pitch": 100, "pan": 0},
+            },
+            {
+                "frame": 2,
+                "flashScope": 2,
+                "flashColor": [255, 40, 40, 180],
+                "flashDuration": 10,
+                "se": None,
+            },
+        ],
+    },
+]
+with open(os.path.join(root, "data", "Animations.json"), "w", encoding="utf-8") as f:
+    json.dump(anims, f)
+PY
+python3 export_animations.py "$CONTRACT/data" "$CONTRACT/battle"
+if ! grep -q "$(printf 'A\t7\t')" "$CONTRACT/battle/animations.txt"; then
+    fail "export_animations.py did not write tab-separated A records"
+fi
+"$OUT/test_parity" "$CONTRACT/"
 
 echo "QA PASSED"

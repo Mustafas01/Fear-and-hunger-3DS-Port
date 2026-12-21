@@ -83,6 +83,9 @@ const char *battleFieldUse(GameState *s, int kind, int id);
 
 // Equipment (Scene_Equip). Slot 0..4 = weapon, shield, head, body, accessory.
 void battleEnsureEquips(GameState *s, int actorId);
+bool battleActorHasSkill(GameState *s, int actorId, int skillId);
+bool battleActorHasWeapon(GameState *s, int actorId, int weaponId);
+bool battleActorHasArmor(GameState *s, int actorId, int armorId);
 int  battleActorParam(GameState *s, int actorId, int param);  // includes gear
 int  battleEquipId(GameState *s, int actorId, int slot);
 bool battleSlotLocked(GameState *s, int actorId, int slot);

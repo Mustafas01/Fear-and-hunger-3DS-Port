@@ -456,6 +456,7 @@ static bool eventPass(int x, int y, int dir03) {
 // the build-time player.t3x if that sheet isn't available.
 static GameState *s_gsPtr;
 static void drawHero(float sx, float sy, int dir, int pattern) {
+    if (eventsPlayerTransparent()) return;
     int leader = runtimePartyLeader(s_gsPtr), index = 0;
     const char *sheet = leader ? actorSprite(s_gsPtr, leader, &index) : "";
     if (sheet && sheet[0]) charspritesDraw(sheet, index, dir, pattern, sx, sy, TS);
@@ -557,6 +558,19 @@ int main(void) {
     bool okPics = picturesInit(DIR "pictures/");
     if (!okPics)
         uiLog("pictures/index.txt missing (run build_pictures.py)");
+    if (!eventsLoadAnimations(DIR))
+        uiLog("battle/animations.txt missing (optional: run export_animations.py)");
+    {
+        FILE *chk = fopen(DIR "battle/state_traits.txt", "r");
+        if (chk) fclose(chk);
+        else uiLog("battle/state_traits.txt missing (run export_traits.py)");
+        chk = fopen(DIR "battle/class_equips.txt", "r");
+        if (chk) fclose(chk);
+        else uiLog("battle/class_equips.txt missing (run export_equips.py)");
+        chk = fopen("sdmc:/3ds/dspfirm.cdc", "rb");
+        if (chk) fclose(chk);
+        else uiLog("dspfirm.cdc missing: running silent");
+    }
 
     int stPass = 0, stTotal = 0;
     eventsRunSelfTests(&stPass, &stTotal);
@@ -852,8 +866,10 @@ int main(void) {
         // SELECT: open/close the field menu (not during combat)
         if (!inCombat && !eventsBusy() && (down & KEY_SELECT)) {
             if (uiMode == 0) {
-                uiMode = 2;
-                menuCursor = 0;
+                if (eventsMenuEnabled()) {
+                    uiMode = 2;
+                    menuCursor = 0;
+                }
             } else {
                 uiMode = 0;
                 eqPicking = false;
@@ -1219,6 +1235,7 @@ int main(void) {
             battlegfxDraw();          // battle background + enemies
             picturesDraw(camX, camY, px, py, mapW, mapH);
         } else if (ok && !gameOver) {
+            camX += eventsGetShakeX();
             drawLayers(camX, camY, 0);
 
             int pattern = moving
@@ -1279,6 +1296,17 @@ int main(void) {
                 int a = avg > 255 ? 255 : avg;
                 C2D_DrawRectSolid(0, 0, 0.9f, 400, 240, C2D_Color32(255, 255, 255, a / 2));
             }
+        }
+
+        // Flash Screen (224 / 212 / 337) and Fadeout/Fadein (221 / 222).
+        int fr, fg, fb, fa;
+        if (eventsGetFlash(&fr, &fg, &fb, &fa)) {
+            C2D_DrawRectSolid(0, 0, 0.92f, 400, 240,
+                              C2D_Color32((u8)fr, (u8)fg, (u8)fb, (u8)fa));
+        }
+        int fadeA = eventsGetFadeAlpha();
+        if (fadeA > 0) {
+            C2D_DrawRectSolid(0, 0, 0.95f, 400, 240, C2D_Color32(0, 0, 0, (u8)fadeA));
         }
 
         uiRender();

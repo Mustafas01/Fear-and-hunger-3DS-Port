@@ -43,6 +43,7 @@ typedef struct {
     int32_t params[FH_MAX_PARAMS];  // positional; strings/arrays occupy a 0 slot
     int16_t sub[4];                 // first nested numeric array (tint colours)
     char *str;                      // first string, or choices joined by '\n'
+    char *str2;                     // second top-level string (e.g. Change Battle Back)
 } EventCommand;
 
 typedef struct {
@@ -354,6 +355,10 @@ static bool parseParams(const char *json, EventCommand *cmd) {
                 const char *end = NULL;
                 cmd->str = dupString(p, &end);
                 p = end;
+            } else if (!cmd->str2) {
+                const char *end = NULL;
+                cmd->str2 = dupString(p, &end);
+                p = end;
             } else {
                 p = readJsonString(p, NULL, 0, NULL);
             }
@@ -494,7 +499,7 @@ static void freeEvent(MapEvent *ev) {
     for (uint16_t p = 0; p < ev->pageCount; p++) {
         EventPage *pg = &ev->pages[p];
         free(pg->cond.route);
-        for (uint16_t c = 0; c < pg->count; c++) free(pg->cmds[c].str);
+        for (uint16_t c = 0; c < pg->count; c++) { free(pg->cmds[c].str); free(pg->cmds[c].str2); }
         free(pg->cmds);
     }
     free(ev->pages);
@@ -941,6 +946,28 @@ static bool s_gameOver;
 static bool s_toTitle;           // 354 Return to Title (no Game Over screen)
 static char s_gameOverWho[48];   // which event called it, for diagnostics
 static int s_tint[4];
+static bool s_playerTransparent;
+static bool s_menuEnabled = true;
+static int s_fadeAlpha;
+static int s_fadeTarget;
+static int s_fadeFrames;
+static int s_flashR, s_flashG, s_flashB, s_flashA;
+static int s_flashDur, s_flashLeft;
+static int s_shakePower, s_shakeSpeed, s_shakeLeft;
+static float s_shakePhase;
+static int s_shakeX;
+static bool s_timerActive;
+static int s_timerFrames;
+
+#define FH_MAX_ANIMS 512
+typedef struct {
+    bool valid;
+    char seName[48];
+    int seVol, sePitch, sePan;
+    int flashScope, flashR, flashG, flashB, flashA, flashDur;
+    int waitFrames;
+} AnimDef;
+static AnimDef s_anims[FH_MAX_ANIMS];
 static void (*s_gab)(const char *) = NULL;
 static char s_gabText[256];
 
@@ -971,6 +998,143 @@ bool eventsReturnToTitle(void) { return s_gameOver && s_toTitle; }
 const char *eventsGameOverCause(void) { return s_gameOverWho; }
 void eventsGetTint(int *r, int *g, int *b, int *gray) {
     *r = s_tint[0]; *g = s_tint[1]; *b = s_tint[2]; *gray = s_tint[3];
+}
+bool eventsPlayerTransparent(void) { return s_playerTransparent; }
+bool eventsMenuEnabled(void) { return s_menuEnabled; }
+int  eventsGetFadeAlpha(void) { return s_fadeAlpha; }
+bool eventsGetFlash(int *r, int *g, int *b, int *alpha) {
+    if (s_flashLeft <= 0 || s_flashDur <= 0) return false;
+    *r = s_flashR; *g = s_flashG; *b = s_flashB;
+    *alpha = (s_flashA * s_flashLeft) / s_flashDur;
+    return *alpha > 0;
+}
+int  eventsGetShakeX(void) { return s_shakeX; }
+bool eventsGetTimer(int *seconds) {
+    if (!s_timerActive) return false;
+    if (seconds) *seconds = s_timerFrames > 0 ? (s_timerFrames + 59) / 60 : 0;
+    return true;
+}
+
+static void triggerFlash(int r, int g, int b, int a, int dur) {
+    if (dur <= 0 || a <= 0) return;
+    s_flashR = r < 0 ? 0 : (r > 255 ? 255 : r);
+    s_flashG = g < 0 ? 0 : (g > 255 ? 255 : g);
+    s_flashB = b < 0 ? 0 : (b > 255 ? 255 : b);
+    s_flashA = a > 255 ? 255 : a;
+    s_flashDur = dur;
+    s_flashLeft = dur;
+}
+
+bool eventsLoadAnimations(const char *dir) {
+    memset(s_anims, 0, sizeof(s_anims));
+    if (!dir || !dir[0]) return false;
+    char path[256];
+    snprintf(path, sizeof(path), "%sbattle/animations.txt", dir);
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        snprintf(path, sizeof(path), "%sanimations.txt", dir);
+        f = fopen(path, "r");
+    }
+    if (!f) return false;
+    char line[256];
+    int loaded = 0;
+    int curId = 0;
+    while (fgets(line, sizeof(line), f)) {
+        if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
+        // PR #8 export_animations.py format:
+        //   A<TAB>id<TAB>frames<TAB>cueCount
+        //   C<TAB>frame<TAB>seName|-<TAB>vol<TAB>pitch<TAB>pan<TAB>flashScope<TAB>r<TAB>g<TAB>b<TAB>a<TAB>flashDur
+        char *cols[12];
+        int nc = 0;
+        char *p = line;
+        while (nc < 12) {
+            cols[nc++] = p;
+            char *tab = strchr(p, '\t');
+            if (!tab) break;
+            *tab = '\0';
+            p = tab + 1;
+        }
+        if (cols[0][0] == 'A' && cols[0][1] == '\0' && nc >= 3) {
+            int id = atoi(cols[1]);
+            int frames = atoi(cols[2]);
+            if (id >= 1 && id < FH_MAX_ANIMS) {
+                curId = id;
+                AnimDef *ad = &s_anims[id];
+                ad->valid = true;
+                int wf = frames * 4;
+                if (wf < 8) wf = 8;
+                if (wf > 60) wf = 60;
+                ad->waitFrames = wf;
+                loaded++;
+            } else {
+                curId = 0;
+            }
+            continue;
+        }
+        if (cols[0][0] == 'C' && cols[0][1] == '\0' && curId >= 1 && curId < FH_MAX_ANIMS && nc >= 12) {
+            AnimDef *ad = &s_anims[curId];
+            if (!ad->seName[0] && cols[2][0] && !(cols[2][0] == '-' && (cols[2][1] == '\0' || cols[2][1] == '\r' || cols[2][1] == '\n'))) {
+                size_t len = strcspn(cols[2], "\r\n");
+                if (len >= sizeof(ad->seName)) len = sizeof(ad->seName) - 1;
+                memcpy(ad->seName, cols[2], len);
+                ad->seName[len] = '\0';
+                ad->seVol = atoi(cols[3]);
+                ad->sePitch = atoi(cols[4]);
+                ad->sePan = atoi(cols[5]);
+            }
+            if (ad->flashScope == 0) {
+                int scope = atoi(cols[6]);
+                if (scope > 0) {
+                    ad->flashScope = scope;
+                    ad->flashR = atoi(cols[7]);
+                    ad->flashG = atoi(cols[8]);
+                    ad->flashB = atoi(cols[9]);
+                    ad->flashA = atoi(cols[10]);
+                    ad->flashDur = atoi(cols[11]);
+                }
+            }
+        }
+    }
+    fclose(f);
+    return loaded > 0;
+}
+
+static int playAnimation(int animId) {
+    if (animId < 1 || animId >= FH_MAX_ANIMS || !s_anims[animId].valid) return 12;
+    const AnimDef *ad = &s_anims[animId];
+    if (ad->seName[0]) {
+        AudioSpec spec;
+        memset(&spec, 0, sizeof(spec));
+        snprintf(spec.name, sizeof(spec.name), "%s", ad->seName);
+        spec.volume = ad->seVol > 0 ? ad->seVol : 90;
+        spec.pitch = ad->sePitch > 0 ? ad->sePitch : 100;
+        spec.pan = ad->sePan;
+        audioPlaySe(&spec);
+    }
+    if (ad->flashScope == 2 && ad->flashDur > 0) {
+        triggerFlash(ad->flashR, ad->flashG, ad->flashB, ad->flashA, ad->flashDur);
+    }
+    return ad->waitFrames > 0 ? ad->waitFrames : 12;
+}
+
+static void updateScreenFx(void) {
+    if (s_fadeFrames > 0) {
+        s_fadeAlpha += (s_fadeTarget - s_fadeAlpha) / s_fadeFrames;
+        s_fadeFrames--;
+        if (s_fadeFrames == 0) s_fadeAlpha = s_fadeTarget;
+    }
+    if (s_flashLeft > 0) s_flashLeft--;
+    if (s_shakeLeft > 0) {
+        s_shakePhase += (float)s_shakeSpeed * 0.5f;
+        int amp = s_shakePower * 2;
+        int dir = (((int)s_shakePhase) & 1) ? 1 : -1;
+        s_shakeX = dir * amp;
+        s_shakeLeft--;
+        if (s_shakeLeft == 0) s_shakeX = 0;
+    } else {
+        s_shakeX = 0;
+    }
+    if (s_timerActive && s_timerFrames > 0) s_timerFrames--;
 }
 
 static MapEvent *findMapEvent(uint16_t id);
@@ -1124,6 +1288,14 @@ void eventsReset(void) {
         if (s_ceSlotMeta[i] >= 0) s_ceCache[i].erased = false;
     memset(s_pics, 0, sizeof(s_pics));
     memset(s_tint, 0, sizeof(s_tint));
+    s_playerTransparent = false;
+    s_menuEnabled = true;
+    s_fadeAlpha = s_fadeTarget = s_fadeFrames = 0;
+    s_flashR = s_flashG = s_flashB = s_flashA = s_flashDur = s_flashLeft = 0;
+    s_shakePower = s_shakeSpeed = s_shakeLeft = s_shakeX = 0;
+    s_shakePhase = 0.0f;
+    s_timerActive = false;
+    s_timerFrames = 0;
     s_gameOver = s_toTitle = false;
     s_gameOverWho[0] = '\0';
     s_gabText[0] = '\0';
@@ -1236,13 +1408,22 @@ static bool evalBranch(const Frame *f, const EventCommand *c, GameState *s) {
             bool on = runtimeGetSelfSwitch(s, f->mapId, f->eventId, c->str[0] - 'A');
             return on == (a[2] == 0);
         }
+        case 3: { // timer: [3, seconds, 0 >= / 1 <=]
+            if (c->paramCount < 3 || !s_timerActive) return false;
+            int sec = s_timerFrames / 60;
+            return a[2] == 0 ? (sec >= a[1]) : (sec <= a[1]);
+        }
         case 4: { // actor: [4, actorId, subtype, value]
             if (c->paramCount < 3 || a[1] < 1 || a[1] > FH_MAX_ACTORS) return false;
             switch (a[2]) {
                 case 0: return s->inParty[a[1]];
                 case 1: return c->str && !strcmp(actorName(s, a[1]), c->str);
+                case 2: return c->paramCount >= 4 && actorClassId(a[1]) == a[3];
+                case 3: return c->paramCount >= 4 && battleActorHasSkill(s, a[1], a[3]);
+                case 4: return c->paramCount >= 4 && battleActorHasWeapon(s, a[1], a[3]);
+                case 5: return c->paramCount >= 4 && battleActorHasArmor(s, a[1], a[3]);
                 case 6: return c->paramCount >= 4 && actorHasState(s, a[1], a[3]);
-                default: return false;   // class, skill, weapon, armor: later
+                default: return false;
             }
         }
         case 5: { // enemy: [5, index, 0 appeared / 1 state, stateId]
@@ -1700,12 +1881,80 @@ static void step(GameState *s) {
         if (ev) ev->erased = true;
         break;
     }
+    case 124:     // Control Timer [0=start / 1=stop, seconds]
+        if (c->paramCount >= 1) {
+            if (c->params[0] == 0) {
+                int sec = c->paramCount >= 2 ? c->params[1] : 0;
+                s_timerFrames = sec > 0 ? sec * 60 : 0;
+                s_timerActive = true;
+            } else {
+                s_timerActive = false;
+                s_timerFrames = 0;
+            }
+        }
+        break;
+    case 135:     // Change Menu Access [0=disable / 1=enable]
+        if (c->paramCount >= 1) s_menuEnabled = (c->params[0] != 0);
+        break;
+    case 211:     // Change Transparency [0=transparent / 1=normal]
+        if (c->paramCount >= 1) s_playerTransparent = (c->params[0] == 0);
+        break;
+    case 212: {   // Show Animation [characterId, animationId, wait]
+        int animId = c->paramCount >= 2 ? c->params[1] : 0;
+        int waitF = animId > 0 ? playAnimation(animId) : 0;
+        if (c->paramCount >= 3 && c->params[2] && waitF > 0) {
+            I->wait = W_FRAMES;
+            I->waitFrames = waitF;
+        }
+        break;
+    }
+    case 337: {   // Show Battle Animation [enemyIndex, animationId, mirror]
+        int animId = c->paramCount >= 2 ? c->params[1] : 0;
+        if (animId > 0) playAnimation(animId);
+        break;
+    }
+    case 221:     // Fadeout Screen
+        s_fadeTarget = 255;
+        s_fadeFrames = 24;
+        I->wait = W_FRAMES;
+        I->waitFrames = 24;
+        break;
+    case 222:     // Fadein Screen
+        s_fadeTarget = 0;
+        s_fadeFrames = 24;
+        I->wait = W_FRAMES;
+        I->waitFrames = 24;
+        break;
     case 223:     // Tint Screen [[r,g,b,gray], duration, wait]
         for (int k = 0; k < 4; k++) s_tint[k] = c->sub[k];
         if (c->paramCount >= 3 && c->params[2] && c->params[1] > 0) {
             I->wait = W_FRAMES;
             I->waitFrames = c->params[1];
         }
+        break;
+    case 224:     // Flash Screen [[r,g,b,alpha], duration, wait]
+        if (c->paramCount >= 2 && c->params[1] > 0) {
+            triggerFlash(c->sub[0], c->sub[1], c->sub[2], c->sub[3], c->params[1]);
+            if (c->paramCount >= 3 && c->params[2]) {
+                I->wait = W_FRAMES;
+                I->waitFrames = c->params[1];
+            }
+        }
+        break;
+    case 225:     // Shake Screen [power, speed, duration, wait]
+        if (c->paramCount >= 3 && c->params[2] > 0) {
+            s_shakePower = c->params[0] > 0 ? c->params[0] : 1;
+            s_shakeSpeed = c->params[1] > 0 ? c->params[1] : 1;
+            s_shakeLeft = c->params[2];
+            s_shakePhase = 0.0f;
+            if (c->paramCount >= 4 && c->params[3]) {
+                I->wait = W_FRAMES;
+                I->waitFrames = c->params[2];
+            }
+        }
+        break;
+    case 283:     // Change Battle Back [back1, back2]
+        battleSetBacks(c->str ? c->str : "", c->str2 ? c->str2 : "");
         break;
     case 231: {   // Show Picture [id, name, origin, designation, x, y, sx, sy, opacity, blend]
         int id = c->params[0];
@@ -2027,6 +2276,7 @@ void eventsUpdate(GameState *s) {
     I = &s_main;
     updateCharacters(s);
     updatePictures();
+    updateScreenFx();
 }
 
 // --- requests --------------------------------------------------------------
