@@ -587,9 +587,9 @@ void uiSetMenu(int cursor) { s_menuCursor = cursor; }
 static void drawMenu(void) {
     text(8, 6, 2, COL_TEXT, "MENU");
     hline(24);
-    static const char *items[2] = { "Items", "Equip" };
-    for (int i = 0; i < 2; i++) {
-        int y = 48 + i * 22;
+    static const char *items[4] = { "Items", "Skills", "Equip", "Status" };
+    for (int i = 0; i < 4; i++) {
+        int y = 42 + i * 22;
         bool sel = i == s_menuCursor;
         if (sel) C2D_DrawRectSolid(6, y - 3, 0.5f, 308, 18, COL_SELBG);
         text(16, y, 1, sel ? COL_AMBER : COL_TEXT, items[i]);
@@ -654,6 +654,107 @@ static void drawEquip(void) {
                                             : "A:change B:back L/R:member");
 }
 
+static SkillsView s_skillsView;
+static StatusView s_statusView;
+
+void uiSetSkills(const SkillsView *view) {
+    if (view) s_skillsView = *view;
+}
+
+void uiSetStatusScreen(const StatusView *view) {
+    if (view) s_statusView = *view;
+}
+
+static void drawSkills(void) {
+    text(8, 6, 2, COL_TEXT, "SKILLS");
+    textf(120, 8, 1, COL_DIM, "%s  MP %d/%d  L/R %d/%d",
+          s_skillsView.actorName ? s_skillsView.actorName : "",
+          s_skillsView.mp, s_skillsView.maxMp,
+          s_skillsView.partyIndex + 1, s_skillsView.partyCount);
+    hline(24);
+
+    if (s_skillsView.targeting) {
+        text(8, 30, 1, COL_AMBER, "Select target:");
+        for (int i = 0; i < s_skillsView.targetCount && i < 6; i++) {
+            int y = 48 + i * 18;
+            bool sel = i == s_skillsView.targetCursor;
+            if (sel) C2D_DrawRectSolid(6, y - 2, 0.5f, 308, 14, COL_SELBG);
+            textf(16, y, 1, sel ? COL_AMBER : COL_TEXT, "%s  HP %d/%d",
+                  s_skillsView.targetNames ? s_skillsView.targetNames[i] : "",
+                  s_skillsView.targetHp ? s_skillsView.targetHp[i] : 0,
+                  s_skillsView.targetMaxHp ? s_skillsView.targetMaxHp[i] : 0);
+        }
+    } else if (s_skillsView.skillCount <= 0) {
+        text(16, 48, 1, COL_DIM, "(no skills learned)");
+    } else {
+        int first = 0;
+        if (s_skillsView.skillCount > 9) {
+            first = s_skillsView.skillCursor - 4;
+            if (first < 0) first = 0;
+            if (first > s_skillsView.skillCount - 9) first = s_skillsView.skillCount - 9;
+        }
+        for (int r = 0; r < 9 && first + r < s_skillsView.skillCount; r++) {
+            int i = first + r;
+            int y = 32 + r * 15;
+            bool sel = i == s_skillsView.skillCursor;
+            bool ok = s_skillsView.usable && s_skillsView.usable[i];
+            if (sel) C2D_DrawRectSolid(6, y - 2, 0.5f, 308, 13, COL_SELBG);
+            u32 col = ok ? (sel ? COL_AMBER : COL_TEXT) : COL_DIM;
+            text(16, y, 1, col, s_skillsView.skillNames ? s_skillsView.skillNames[i] : "");
+            if (s_skillsView.mpCosts && s_skillsView.mpCosts[i] > 0)
+                textf(248, y, 1, col, "MP %d", s_skillsView.mpCosts[i]);
+        }
+    }
+
+    hline(176);
+    text(8, 184, 1, COL_TEXT, s_skillsView.hint ? s_skillsView.hint : "");
+    hline(196);
+    text(8, 208, 1, COL_DIM, s_skillsView.targeting ? "A:cast B:back"
+                                                    : "A:use B:back L/R:member");
+}
+
+static void drawStatusScreen(void) {
+    text(8, 6, 2, COL_TEXT, "STATUS");
+    textf(120, 8, 1, COL_DIM, "L/R party %d/%d",
+          s_statusView.partyIndex + 1, s_statusView.partyCount);
+    hline(24);
+
+    textf(8, 32, 1, COL_AMBER, "%s%s%s",
+          s_statusView.actorName ? s_statusView.actorName : "",
+          (s_statusView.nickname && s_statusView.nickname[0]) ? " - " : "",
+          (s_statusView.nickname && s_statusView.nickname[0]) ? s_statusView.nickname : "");
+    textf(8, 46, 1, COL_TEXT, "LV %d   EXP %d   TP %d",
+          s_statusView.level, s_statusView.exp, s_statusView.tp);
+    textf(8, 60, 1, COL_TEXT, "HP %d/%d   MP %d/%d",
+          s_statusView.hp, s_statusView.maxHp, s_statusView.mp, s_statusView.maxMp);
+
+    static const char *pn[6] = { "ATK", "DEF", "MAT", "MDF", "AGI", "LUK" };
+    for (int i = 0; i < 6; i++) {
+        int x = (i < 3) ? 8 : 112;
+        int y = 78 + (i % 3) * 13;
+        textf(x, y, 1, COL_DIM, "%s %d", pn[i], s_statusView.stats[i + 2]);
+    }
+    text(204, 78, 1, COL_DIM, "GEAR:");
+    for (int i = 0; i < 3; i++) {
+        const char *en = s_statusView.equipNames[i] ? s_statusView.equipNames[i] : "-";
+        text(204, 91 + i * 11, 1, COL_TEXT, en);
+    }
+
+    hline(126);
+    text(8, 132, 1, COL_DIM, "STATES:");
+    if (s_statusView.stateCount <= 0) {
+        text(66, 132, 1, COL_TEXT, "Normal");
+    } else {
+        for (int i = 0; i < s_statusView.stateCount && i < 6; i++) {
+            int x = (i % 2) ? 164 : 8;
+            int y = 146 + (i / 2) * 13;
+            text(x, y, 1, COL_ENEMY, s_statusView.stateNames[i] ? s_statusView.stateNames[i] : "");
+        }
+    }
+    hline(196);
+    text(8, 208, 1, COL_DIM, "L/R:member B:back");
+}
+
 void uiRender(void) {
     if (!s_bottom) return;
     C2D_TargetClear(s_bottom, COL_BG);
@@ -669,6 +770,8 @@ void uiRender(void) {
         case UI_MODE_SAVE:      drawSave();      break;
         case UI_MODE_MENU:      drawMenu();      break;
         case UI_MODE_EQUIP:     drawEquip();     break;
+        case UI_MODE_SKILLS:    drawSkills();    break;
+        case UI_MODE_STATUS:    drawStatusScreen(); break;
         default:                drawField();     break;
     }
 }

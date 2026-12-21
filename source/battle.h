@@ -80,6 +80,11 @@ void battleForceAction(int subjectType, int subjectId, int skillId, int targetIn
 // Inventory screen: use an item (kind DB_ITEM) or equip a weapon/armor on
 // the party leader. Returns a short message for the log.
 const char *battleFieldUse(GameState *s, int kind, int id);
+int  battleActorSkills(GameState *s, int actorId, int *outIds, int max);
+bool battleSkillInfo(int skillId, const char **name, int *mpCost, int *tpCost,
+                     int *occasion, int *scope);
+const char *battleStateName(int stateId);
+const char *battleFieldSkillUse(GameState *s, int casterId, int skillId, int targetActorId);
 
 // Equipment (Scene_Equip). Slot 0..4 = weapon, shield, head, body, accessory.
 void battleEnsureEquips(GameState *s, int actorId);

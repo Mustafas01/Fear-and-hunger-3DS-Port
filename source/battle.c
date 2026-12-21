@@ -1842,6 +1842,65 @@ const char *battleFieldUse(GameState *s, int kind, int id) {
     return msg;
 }
 
+int battleActorSkills(GameState *s, int actorId, int *outIds, int max) {
+    if (!s || !outIds || max <= 0) return 0;
+    int n = 0;
+    for (int i = 0; i < s_nSkills && n < max; i++) {
+        int id = s_skills[i].id;
+        if (id > 0 && battleActorHasSkill(s, actorId, id))
+            outIds[n++] = id;
+    }
+    return n;
+}
+
+bool battleSkillInfo(int skillId, const char **name, int *mpCost, int *tpCost,
+                     int *occasion, int *scope) {
+    const ActionDef *a = skillDef(skillId);
+    if (!a) return false;
+    if (name) *name = a->name;
+    if (mpCost) *mpCost = a->mpCost;
+    if (tpCost) *tpCost = a->tpCost;
+    if (occasion) *occasion = a->occasion;
+    if (scope) *scope = a->scope;
+    return true;
+}
+
+const char *battleStateName(int stateId) {
+    const StateDef *st = stateDef(stateId);
+    return (st && st->name[0]) ? st->name : NULL;
+}
+
+const char *battleFieldSkillUse(GameState *s, int casterId, int skillId, int targetActorId) {
+    static char msg[64];
+    s_gs = s;
+    ActorState *caster = actorGet(s, casterId);
+    if (!caster) return "no caster";
+    if (!battleActorHasSkill(s, casterId, skillId)) return "not learned";
+    const ActionDef *a = skillDef(skillId);
+    if (!a) return "unknown skill";
+    if (a->occasion == 1) return "only usable in battle";
+    if (a->occasion == 3) return "can't use that";
+    if (caster->mp < a->mpCost) return "not enough MP";
+    if (caster->tp < a->tpCost) return "not enough TP";
+
+    caster->mp -= a->mpCost;
+    caster->tp -= a->tpCost;
+    msg[0] = '\0';
+    if (a->scope == 8 || a->scope == 10) {            // whole party
+        for (int i = 0; i < s->partyCount; i++)
+            fieldEffects(s, s->partyOrder[i], a, msg, sizeof(msg));
+    } else if (a->scope == 11) {                      // user
+        fieldEffects(s, casterId, a, msg, sizeof(msg));
+    } else if (a->scope >= 7) {                       // one ally
+        int tid = targetActorId > 0 ? targetActorId : casterId;
+        fieldEffects(s, tid, a, msg, sizeof(msg));
+    }
+    for (int i = 0; i < a->nEff; i++)
+        if (a->eff[i].code == 44) eventsStartCommon(a->eff[i].dataId);
+    if (!msg[0]) snprintf(msg, sizeof(msg), "%s used %s", actorName(s, casterId), a->name);
+    return msg;
+}
+
 // ===========================================================================
 // Self-test: formula evaluator
 // ===========================================================================

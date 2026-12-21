@@ -52,6 +52,17 @@ run in 124 MB mode (`APP_SYSTEM_MODE_EXT=124MB`) at 804 MHz with L2 cache on.
 - [ ] Fadeout / Fadein, Flash Screen, and Shake Screen play and wait when the event asks
 - [ ] Show Animation / Show Battle Animation play the exported SE and screen-flash cues from `battle/animations.txt`
 
+## MV parity batch 2
+
+- [ ] SELECT → Skills: field-castable skills (occasion 0/2) spend MP/TP, apply formulas/effects, and can launch a common event; battle-only skills stay greyed out
+- [ ] Skills with single-ally scope ask for a party target when more than one member is present
+- [ ] SELECT → Status: each party member shows name, nickname, level, EXP, HP/MP/TP, six combat stats, equipped gear, and active states
+- [ ] Set Weather Effect draws rain / storm / snow on the top screen and clears for `none`
+- [ ] Scroll Map pans the camera in the requested direction, then play resumes
+- [ ] Change Nickname appears on the Status screen
+- [ ] Change Save Access blocks START save (and Left/Right from save to load) while Load remains available
+- [ ] Break Loop with no enclosing loop exits event processing instead of running later commands
+
 ## Old 3DS memory / texture stress
 
 - [ ] Cutscene picture thrashing: Show Picture many ids in a row; no crash, later pictures still appear

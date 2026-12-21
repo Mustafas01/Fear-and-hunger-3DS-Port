@@ -21,15 +21,17 @@ It works like an RPG Maker MV runtime: a set of PC scripts converts the data fro
 - A resumable interpreter with one interpreter per parallel event, like MV
 - Conditional branches, loops, labels and common events
 - Actor branches for class, skill, weapon and armor, plus timer start/stop and timer branches
+- Break Loop exits event processing when there is no enclosing loop, matching MV
 - Switches, variables and self switches, with self switches tracked per map
 - Show Text and Show Choices, including the YEP message codes and speaker name boxes
 - The gab window and the name input, which uses the 3DS system keyboard
 - Pictures: show, move, tint and erase, plus screen tint, fade, flash and shake
 - Player transparency, menu lock, and Change Battle Back
+- Weather (rain, storm, snow) and Scroll Map on the top screen
 - Show Animation / Show Battle Animation play SE and screen-flash cues from `battle/animations.txt`
-- Party changes, actor names and sprites, items, gold, HP/MP/EXP/level/states
+- Party changes, actor names, nicknames and sprites, items, gold, HP/MP/EXP/level/states
 - Game Over and Return to Title
-- Saving and loading four SD-card slots
+- Saving and loading four SD-card slots; Change Save Access can lock Save while Load stays available
 - Player move routes in cutscenes
 - Audio: streamed BGM/BGS, ME with BGM pause/resume, and SE
 
@@ -46,7 +48,9 @@ It works like an RPG Maker MV runtime: a set of PC scripts converts the data fro
 **Menus**
 - Title screen with the game's own art
 - Inventory: use items with their real effects
+- Skills: field-castable skills (MV occasion 0 or 2), ally targeting, MP/TP costs, and common-event effects
 - Equipment screen: any party member, five MV slots, class restrictions, two-handed seals, locked slots, stat preview
+- Status: name, nickname, level, EXP, HP/MP/TP, combat stats, gear, and active states
 - Field HUD showing the leader's real HP/MP, using the game's own term names
 - Script calls the game uses (`setCharacterImage`, `setBattlerImage`, `setFaceImage`, `setMaxHp`) and plugin commands for lighting, dash, gab, and choice text
 
@@ -185,8 +189,8 @@ The QR image is generated locally beside the CIA and is ignored by Git, so it wi
 | D-pad / Circle Pad | move |
 | hold **B** | run |
 | **A** | check / talk / open |
-| **SELECT** | field menu (Items / Equip) |
-| **START** | save (Left/Right switches to load) |
+| **SELECT** | field menu (Items / Skills / Equip / Status) |
+| **START** | save (Left/Right switches to load; Save stays locked when events disable it) |
 | **L + B** | force-stop a stuck event (debug) |
 | **L + R** | test battle (debug) |
 

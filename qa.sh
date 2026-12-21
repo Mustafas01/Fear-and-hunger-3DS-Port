@@ -82,6 +82,7 @@ compile_run test_equip tests/test_equip.c
 compile_run test_common_lazy tests/test_common_lazy.c
 compile_run test_audio tests/test_audio.c
 compile_run test_parity tests/test_parity.c
+compile_run test_parity2 tests/test_parity2.c
 
 echo "== vorbis parse =="
 if ! command -v ffmpeg >/dev/null 2>&1; then

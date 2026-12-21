@@ -131,6 +131,12 @@ int  eventsGetFadeAlpha(void);
 bool eventsGetFlash(int *r, int *g, int *b, int *alpha);
 int  eventsGetShakeX(void);
 bool eventsGetTimer(int *seconds);
+bool eventsSaveEnabled(void);
+const char *eventsActorNickname(int actorId);
+// type: 0=none, 1=rain, 2=storm, 3=snow; power: 0..9
+void eventsGetWeather(int *type, int *power);
+// Pixel offset from Scroll Map (204), added to camX/camY.
+void eventsGetScrollOffset(int *ox, int *oy);
 
 // Gab window lines (YEP_GabWindow plugin commands) are sent here.
 void eventsSetGabHandler(void (*fn)(const char *text));
