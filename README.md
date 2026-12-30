@@ -246,4 +246,10 @@ The engine follows RPG Maker MV's own rules: page selection, interpreter flow, m
 
 ## License
 
-The engine code in this repository is yours to license (add a `LICENSE` file, e.g. MIT). That license does **not** cover Fear & Hunger or any of its content, which belongs to its creator.
+The port's own code — the C engine under `source/`, the Python converters, scripts, and tests — is Copyright (C) 2026 Mustafas01 and licensed under the GNU General Public License v3.0 or later (`GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full terms.
+
+Forks and derivative works must keep this copyright notice, credit the original project with a link to https://github.com/Mustafas01/Fear-and-hunger-3DS-Port, and be released under the GPL as well.
+
+This license does **not** cover Fear & Hunger or any of its assets. Those belong to their rights holders and must never be committed or distributed. Players have to convert their own legally owned copy of the game.
+
+Vendored third-party files keep their own licenses. For example, `source/stb_vorbis.inl` is dual-licensed MIT / public domain by Sean Barrett; its original license header is unchanged. This repository does not vendor devkitPro, libctru, citro2d, or citro3d; those libraries stay under their own licenses when you install them to build the port.
