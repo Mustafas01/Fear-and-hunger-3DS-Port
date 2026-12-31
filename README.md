@@ -60,7 +60,7 @@ It works like an RPG Maker MV runtime: a set of PC scripts converts the data fro
 - Common events load on demand, so Old 3DS boot only reads a small trigger index
 - Runs as `.3dsx` (Homebrew Launcher) or `.cia` (installable through FBI)
 - Boot log warns when sidecar files or `dspfirm.cdc` are missing
-- `convert_all.py` runs the sidecar exporters in one step
+- `convert_all.py` runs the full conversion pipeline in one step
 
 ## Status
 
@@ -74,7 +74,7 @@ The early game is playable. See [Known issues](#known-issues) for the remaining 
 |---|---|
 | Fear & Hunger (your own copy) | the source of all game data |
 | [devkitPro](https://devkitpro.org) with devkitARM, libctru and citro2d | building the 3DS binary |
-| Python 3 + Pillow (`py -m pip install pillow`) | the conversion scripts |
+| Python 3.8+ and Pillow (`py -m pip install pillow`) | the conversion scripts |
 | `ffmpeg` (optional) | converting BGM/BGS/ME/SE to streamed WAV; without it the exporter copies `.ogg` |
 | `tex3ds` (comes with devkitPro) | converting images to 3DS textures |
 | `dspfirm.cdc` on the SD card | 3DS audio; without it the game runs in silence |
@@ -103,7 +103,7 @@ py export_audio.py    "GAME" out                 :: BGM/BGS/ME/SE, system cues, 
 py export_animations.py "GAME/www/data" out/battle :: SE and flash cues for Show Animation
 ```
 
-The sidecar exporters can also be run together. `convert_all.py` accepts the game root, finds `www/data` or `data`, and writes the same files in the right folders:
+`convert_all.py` runs the full pipeline in order: world, battle, pictures, title, then the sidecar exporters. It accepts the game root, finds `www/data` or `data`, and writes the same files in the right folders:
 
 ```bat
 py convert_all.py "GAME" out
@@ -111,9 +111,9 @@ py convert_all.py "GAME" out --skip-audio
 py convert_all.py "GAME" out --check-only
 ```
 
-`--skip-audio` leaves audio conversion for a later pass. `--check-only` verifies an existing `out` folder and exits non-zero if a required sidecar is missing.
+`--skip-audio` leaves audio conversion for a later pass. `--check-only` verifies an existing `out` folder and exits non-zero if a required file is missing.
 
-Order matters: run `build_world.py` before `build_battle.py`, which adds battle backgrounds to each map folder. Run `export_audio.py` (or `convert_all.py` without `--skip-audio`) after the maps exist so each `maps/MapNNN/` folder gets `audio.txt`. `build_events.py` has to sit next to these scripts because they import it.
+Order matters: run `build_world.py` before `build_battle.py`, which adds battle backgrounds to each map folder. Run `export_audio.py` (or `convert_all.py` without `--skip-audio`) after the maps exist so each `maps/MapNNN/` folder gets `audio.txt`. `build_events.py` has to sit next to these scripts because they import it. Image conversion needs Pillow. If `tex3ds` is on `PATH` it is used; otherwise the scripts write `.t3x` themselves.
 
 `export_common.py` rebuilds `common_compiled.bin` and writes `common_index.bin`. Existing `common_compiled.bin` files still load; the engine scans them at boot if the index is missing. Re-run the exporter for the faster Old 3DS startup.
 
