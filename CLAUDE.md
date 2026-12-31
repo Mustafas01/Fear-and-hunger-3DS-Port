@@ -47,8 +47,9 @@ Game_Character, Game_Action, BattleManager, Game_Troop).
 - PC scripts: `build_world.py` (imports `build_events.py`), `build_battle.py`,
   `build_pictures.py`, `build_title.py`, `export_traits.py`, `export_lights.py`,
   `export_equips.py`, `export_common.py`, `export_audio.py`, `export_animations.py`,
-  `convert_all.py` (sidecar runner), `fh_scope.py` (feature-usage report),
-  `cia/build_cia.sh`, `cia/serve_cia.py`.
+  `convert_all.py` (full pipeline: world, battle, pictures, title, then sidecars),
+  `fh_scope.py` (feature-usage report), `cia/build_cia.sh`, `cia/serve_cia.py`.
+  Conversion needs Python 3.8+ and Pillow. `tex3ds` is used when present.
 
 ## Conventions
 - MV direction numbers (2/4/6/8) inside `events.c`; the port's own 0..3 (down, left, right,
@@ -71,6 +72,7 @@ Run the unified host QA runner from the repository root:
 It compiles the Milestone 1–3 host tests with
 `gcc -Wall -Wextra -g -fsanitize=address,undefined`, runs them against synthetic
 fixtures, syntax-checks the 3DS-only files against `tests/stub/`, and applies
-hygiene checks. Keep new host tests in `tests/`. Do not load converted game data
-from `out/` or `sdmc/` in CI. Final device check: `make clean && make` in the
-devkitPro shell, with no warnings. Playtest notes live in `docs/QA_CHECKLIST.md`.
+hygiene checks, and runs the synthetic Python converter tests. Keep new host
+tests in `tests/`. Do not load converted game data from `out/` or `sdmc/` in CI.
+Final device check: `make clean && make` in the devkitPro shell, with no
+warnings. Playtest notes live in `docs/QA_CHECKLIST.md`.

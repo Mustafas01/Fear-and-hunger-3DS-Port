@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Convert sidecar data from YOUR copy of the game in one step.
+"""Convert YOUR copy of the game in one step.
 
-Detects <game>/www/data or <game>/data, then runs the sidecar exporters
-in order and checks that the engine files they produce are present.
+Detects <game>/www/data or <game>/data, then runs the builders and
+sidecar exporters in order and checks that the engine files are present.
 
+  build_world.py
+  build_battle.py
+  build_pictures.py
+  build_title.py
   export_common.py
   export_traits.py
   export_equips.py
@@ -11,9 +15,7 @@ in order and checks that the engine files they produce are present.
   export_animations.py
   export_audio.py          (skipped with --skip-audio)
 
-No dialogue or names are printed. Map, battle, picture and title builders
-are separate; this runner only writes the sidecar files those builders
-do not produce.
+No dialogue or names are printed.
 
 Usage:
   python convert_all.py "path/to/game" out
@@ -29,6 +31,25 @@ import sys
 ROOT = os.path.dirname(os.path.abspath(__file__))
 MAP_RE = re.compile(r"^Map\d{3}\.json$")
 
+BUILDER_FILES = (
+    "start.txt",
+    "actors.bin",
+    "actors.txt",
+    "actorchars.txt",
+    "items.txt",
+    "weapons.txt",
+    "armors.txt",
+    "party.txt",
+    "player.bin",
+    "title.txt",
+    os.path.join("characters", "index.txt"),
+    os.path.join("pictures", "index.txt"),
+    os.path.join("battle", "enemies.txt"),
+    os.path.join("battle", "troops.txt"),
+    os.path.join("battle", "skills.txt"),
+    os.path.join("battle", "states.txt"),
+    os.path.join("battle", "troop_events.bin"),
+)
 SIDECAR_FILES = (
     "common_compiled.bin",
     "common_index.bin",
@@ -112,11 +133,18 @@ def map_ids(data_dir):
 
 
 def expected_files(data_dir, skip_audio):
-    files = list(SIDECAR_FILES)
+    files = list(BUILDER_FILES)
+    files.extend(SIDECAR_FILES)
     if not skip_audio:
         files.extend(AUDIO_FILES)
     for map_id in map_ids(data_dir):
-        files.append(os.path.join("maps", "Map%03d" % map_id, "lights.txt"))
+        folder = os.path.join("maps", "Map%03d" % map_id)
+        files.append(os.path.join(folder, "map.bin"))
+        files.append(os.path.join(folder, "flags.bin"))
+        files.append(os.path.join(folder, "events_compiled.bin"))
+        files.append(os.path.join(folder, "sheets.txt"))
+        files.append(os.path.join(folder, "battleback.txt"))
+        files.append(os.path.join(folder, "lights.txt"))
     return files
 
 
@@ -151,6 +179,10 @@ def convert(game, out_dir, skip_audio=False, check_only=False):
 
     if not check_only:
         os.makedirs(battle_dir, exist_ok=True)
+        run_exporter("build_world.py", [game, out_dir])
+        run_exporter("build_battle.py", [game, out_dir])
+        run_exporter("build_pictures.py", [game, out_dir])
+        run_exporter("build_title.py", [game, out_dir])
         run_exporter("export_common.py", [data_dir, out_dir])
         run_exporter("export_traits.py", [data_dir, battle_dir])
         run_exporter("export_equips.py", [data_dir, battle_dir])
@@ -173,7 +205,7 @@ def convert(game, out_dir, skip_audio=False, check_only=False):
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(
-        description="Run sidecar exporters for a converted Fear & Hunger data folder.",
+        description="Convert a Fear & Hunger install into the 3DS fearmap layout.",
     )
     parser.add_argument("game", help="game root, www folder, or data folder")
     parser.add_argument("out", help="output folder (copied later to sdmc:/3ds/fearmap/)")

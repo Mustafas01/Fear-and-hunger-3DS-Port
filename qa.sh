@@ -112,6 +112,9 @@ echo "== python tests =="
 if ! command -v python3 >/dev/null 2>&1; then
     fail "python3 is required for the conversion-pipeline tests"
 fi
+if ! python3 -c 'import PIL' >/dev/null 2>&1; then
+    fail "Pillow is required for the conversion-pipeline tests (python3 -m pip install pillow)"
+fi
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 
 echo "== animations Python→C contract =="

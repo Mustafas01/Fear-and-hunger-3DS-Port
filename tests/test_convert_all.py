@@ -51,40 +51,150 @@ def make_game(root, layout="www"):
         None,
         {"id": 1, "traits": [{"code": 14, "dataId": 2, "value": 1}]},
     ])
-    write_json(os.path.join(data, "Enemies.json"), [
-        None,
-        {"id": 1, "traits": [{"code": 14, "dataId": 2, "value": 1}]},
-    ])
     write_json(os.path.join(data, "Classes.json"), [
         None,
-        {"id": 1, "traits": [{"code": 51, "dataId": 1, "value": 0}]},
+        {
+            "id": 1,
+            "traits": [{"code": 51, "dataId": 1, "value": 0}],
+            "expParams": [30, 20, 30, 30],
+            "params": [[0] * 100 for _ in range(8)],
+            "learnings": [],
+        },
     ])
-    write_json(os.path.join(data, "Actors.json"), [
+    write_json(os.path.join(data, "Skills.json"), [
         None,
-        {"id": 1, "classId": 1},
+        {
+            "id": 1,
+            "name": "TestSlash",
+            "mpCost": 0,
+            "tpCost": 0,
+            "stypeId": 1,
+            "scope": 1,
+            "occasion": 1,
+            "hitType": 1,
+            "successRate": 100,
+            "damage": {"type": 1, "elementId": -1, "variance": 20, "critical": False, "formula": "0"},
+            "effects": [],
+            "message1": "",
+        },
+    ])
+    write_json(os.path.join(data, "Items.json"), [
+        None,
+        {
+            "id": 1,
+            "name": "TestTonic",
+            "itypeId": 1,
+            "consumable": True,
+            "scope": 7,
+            "occasion": 0,
+            "hitType": 0,
+            "successRate": 100,
+            "damage": {"type": 0, "elementId": 0, "variance": 20, "critical": False, "formula": "0"},
+            "effects": [],
+            "message1": "",
+        },
     ])
     write_json(os.path.join(data, "Weapons.json"), [
         None,
-        {"id": 1, "wtypeId": 1, "etypeId": 1, "traits": []},
+        {"id": 1, "name": "TestBlade", "wtypeId": 1, "etypeId": 1, "traits": [], "params": [0, 0, 1, 0, 0, 0, 0, 0]},
     ])
     write_json(os.path.join(data, "Armors.json"), [
         None,
-        {"id": 1, "atypeId": 1, "etypeId": 2, "traits": []},
+        {"id": 1, "name": "TestMail", "atypeId": 1, "etypeId": 2, "traits": [], "params": [0] * 8},
+    ])
+    write_json(os.path.join(data, "Enemies.json"), [
+        None,
+        {
+            "id": 1,
+            "name": "TestHead",
+            "battlerName": "TestBattler",
+            "params": [10, 0, 1, 1, 1, 1, 1, 1],
+            "exp": 0,
+            "gold": 0,
+            "actions": [],
+            "dropItems": [],
+            "traits": [{"code": 14, "dataId": 2, "value": 1}],
+        },
+    ])
+    write_json(os.path.join(data, "Troops.json"), [
+        None,
+        {
+            "id": 1,
+            "name": "TestTroop",
+            "members": [{"enemyId": 1, "x": 0, "y": 0, "hidden": False}],
+            "pages": [{"conditions": {}, "span": 0, "list": [{"code": 0, "indent": 0, "parameters": []}]}],
+        },
+    ])
+    write_json(os.path.join(data, "Tilesets.json"), [
+        None,
+        {
+            "id": 1,
+            "name": "TestSet",
+            "tilesetNames": ["", "", "", "", "TestA5", "", "", "", ""],
+            "flags": [0] * 8192,
+        },
+    ])
+    write_json(os.path.join(data, "Actors.json"), [
+        None,
+        {
+            "id": 1,
+            "classId": 1,
+            "name": "TestHead",
+            "initialLevel": 1,
+            "maxLevel": 10,
+            "characterName": "TestHero",
+            "characterIndex": 0,
+            "equips": [1, 0, 0, 0, 0],
+        },
     ])
     write_json(os.path.join(data, "Map001.json"), {
         "width": 2,
         "height": 2,
+        "tilesetId": 1,
+        "data": [0] * 16,
         "autoplayBgm": False,
         "autoplayBgs": False,
+        "specifyBattleback": True,
+        "battleback1Name": "",
+        "battleback2Name": "TestBack",
         "bgm": {"name": "", "volume": 90, "pitch": 100, "pan": 0},
         "bgs": {"name": "", "volume": 90, "pitch": 100, "pan": 0},
         "events": [
             None,
-            {"id": 1, "x": 1, "y": 1, "note": "Light 80 #fff", "pages": []},
+            {
+                "id": 1,
+                "x": 1,
+                "y": 1,
+                "note": "Light 80 #fff",
+                "pages": [{
+                    "conditions": {
+                        "actorId": 1, "actorValid": False, "itemId": 1, "itemValid": False,
+                        "selfSwitchCh": "A", "selfSwitchValid": False,
+                        "switch1Id": 1, "switch1Valid": False, "switch2Id": 1, "switch2Valid": False,
+                        "variableId": 1, "variableValid": False, "variableValue": 0,
+                    },
+                    "image": {"characterName": "", "characterIndex": 0, "direction": 2, "pattern": 1, "tileId": 0},
+                    "trigger": 0, "priorityType": 1, "through": False,
+                    "moveType": 0, "moveSpeed": 3, "moveFrequency": 3,
+                    "walkAnime": True, "stepAnime": False, "directionFix": False,
+                    "moveRoute": {"list": [{"code": 0, "parameters": []}], "repeat": True, "skippable": False, "wait": False},
+                    "list": [{"code": 0, "indent": 0, "parameters": []}],
+                }],
+            },
         ],
     })
     write_json(os.path.join(data, "System.json"), {
         "encryptionKey": "00" * 16,
+        "gameTitle": "Test Quest",
+        "startMapId": 1,
+        "startX": 0,
+        "startY": 0,
+        "partyMembers": [1],
+        "battleback1Name": "",
+        "battleback2Name": "TestBack",
+        "title1Name": "",
+        "title2Name": "",
+        "terms": {"basic": ["Level", "Lv", "HP", "HP", "MP", "MP"], "messages": {"victory": "%1 won"}},
         "titleBgm": {"name": "", "volume": 90, "pitch": 100, "pan": 0},
         "battleBgm": {"name": "", "volume": 90, "pitch": 100, "pan": 0},
         "victoryMe": {"name": "", "volume": 90, "pitch": 100, "pan": 0},
@@ -140,6 +250,11 @@ class ConvertAllTests(unittest.TestCase):
         make_game(self.game, "www")
         result = self.run_cli()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "start.txt")))
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "maps", "Map001", "map.bin")))
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "battle", "enemies.txt")))
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "pictures", "index.txt")))
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "title.txt")))
         self.assertTrue(os.path.isfile(os.path.join(self.out, "common_compiled.bin")))
         self.assertTrue(os.path.isfile(os.path.join(self.out, "common_index.bin")))
         self.assertTrue(os.path.isfile(os.path.join(self.out, "battle", "state_traits.txt")))
@@ -191,6 +306,7 @@ class ConvertAllTests(unittest.TestCase):
         os.remove(os.path.join(self.game, "www", "data", "Animations.json"))
         checked = self.run_cli("--skip-audio", "--check-only")
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        self.assertNotIn("== build_world.py ==", checked.stdout)
         self.assertNotIn("== export_common.py ==", checked.stdout)
         with open(marker, encoding="utf-8") as f:
             after = f.read()
@@ -202,6 +318,7 @@ class ConvertAllTests(unittest.TestCase):
         result = self.run_cli("--skip-audio", "--check-only")
         self.assertNotEqual(result.returncode, 0)
         combined = result.stdout + result.stderr
+        self.assertIn("MISSING  start.txt", combined)
         self.assertIn("MISSING  common_compiled.bin", combined)
         self.assertIn("MISSING  battle/animations.txt", combined)
         self.assertIn("MISSING  maps/Map001/lights.txt", combined)
