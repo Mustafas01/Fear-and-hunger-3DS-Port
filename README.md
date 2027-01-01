@@ -101,6 +101,7 @@ py export_equips.py   "GAME/www/data" out/battle :: class equip types, two-hande
 py export_common.py   "GAME/www/data" out        :: common events + boot index
 py export_audio.py    "GAME" out                 :: BGM/BGS/ME/SE, system cues, map autoplay
 py export_animations.py "GAME/www/data" out/battle :: SE and flash cues for Show Animation
+py export_tilesets.py   "GAME/www/data" out        :: Change Tileset flags, sheets and textures
 ```
 
 `convert_all.py` runs the full pipeline in order: world, battle, pictures, title, then the sidecar exporters. It accepts the game root, finds `www/data` or `data`, and writes the same files in the right folders:
@@ -119,12 +120,28 @@ Order matters: run `build_world.py` before `build_battle.py`, which adds battle 
 
 `export_animations.py` writes `battle/animations.txt`: each animation id, frame count, and its SE / flash timing cues. Display names and sprite frames are omitted. The engine loads this file for Show Animation (212) and Show Battle Animation (337).
 
+### Change Tileset data
+
+`export_tilesets.py` scans every map event page, common event and troop event for **Change Tileset (282)**, whose parameter 0 is the target tileset ID. It exports each distinct target once. Existing compiled events already preserve the command and its parameter. Run it after `build_world.py` so it can reuse existing shared textures if needed.
+
+All paths below are relative to the converted output root (`sdmc:/3ds/fearmap/` on the SD card). Text files use UTF-8 and LF line endings.
+
+- `tilesets/swaps.txt`: one `<mapId><TAB><tilesetId>;<tilesetId>...` row per map containing direct Change Tileset commands. IDs are unpadded decimal numbers. Map rows are sorted numerically, and each row's unique tileset IDs are sorted numerically. A final `*` row lists global targets from common and troop events. There is no header; empty rows are omitted, so a game without swaps produces an empty file. For preload planning, combine the current map's row with the `*` row.
+- `tilesets/tileset_<id>.bin`: exactly 8,192 little-endian `uint16` flags, indexed by MV tile ID, with no header (16,384 bytes). This is identical to `maps/MapNNN/flags.bin`. Short MV arrays are zero-padded and arrays longer than 8,192 are truncated, as in `convert_map.py`.
+- `tilesets/tileset_<id>_sheets.txt`: exactly nine lines in the same order as `maps/MapNNN/sheets.txt`: **A5, B, C, D, E, A2, A4, A1, A3**, corresponding to engine sheet slots 0–8. Each line contains an image basename without its extension. `-` means an empty slot.
+- `tilesets/<imageName>.t3x`: shared texture loaded by the existing world-mode loader. PNG and encrypted RPGMVP images use the same conversion as `build_world.py`: half-size BOX resize, padding to power-of-two dimensions, and `build_events.convert_image_to_t3x` (`tex3ds` when it is on `PATH`, otherwise the built-in `.t3x` writer). Shared images are converted once per run.
+
+If `img/tilesets/` is entirely absent, the exporter writes flags and metadata and warns about unavailable textures. If an individual image is missing, or Pillow is unavailable, an existing nonempty converted texture is reused; otherwise conversion fails. `convert_all.py --check-only` requires all metadata and, when `img/tilesets/` exists, the required textures. Re-exporting removes stale tileset flag and sheet files but preserves shared textures used by `build_world.py`.
+
+On event 282, the engine loads the files named by parameter 0 into its current flag array and nine tileset texture slots, leaving the player sprite untouched. Map transfers restore the destination map's normal data; saved games must also store the active tileset ID to restore a changed tileset.
+
 Copy everything in `out\` to the SD card at **`/3ds/fearmap/`**:
 
 ```
 sdmc:/3ds/fearmap/
 ├── maps/MapNNN/        map.bin, flags.bin, events_compiled.bin, sheets.txt, battleback.txt, audio.txt, lights.txt
-├── tilesets/  characters/  pictures/  audio/
+├── tilesets/           shared .t3x textures, swaps.txt, tileset_<id>.bin, tileset_<id>_sheets.txt
+├── characters/  pictures/  audio/
 ├── battle/             enemies, skills, traits, equips, animations.txt
 ├── common_compiled.bin  common_index.bin  actors.bin  actorchars.txt  start.txt
 ├── actors.txt items.txt weapons.txt armors.txt party.txt

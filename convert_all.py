@@ -13,6 +13,7 @@ sidecar exporters in order and checks that the engine files are present.
   export_equips.py
   export_lights.py
   export_animations.py
+  export_tilesets.py
   export_audio.py          (skipped with --skip-audio)
 
 No dialogue or names are printed.
@@ -29,6 +30,10 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+import export_tilesets  # noqa: E402
 MAP_RE = re.compile(r"^Map\d{3}\.json$")
 
 BUILDER_FILES = (
@@ -132,9 +137,10 @@ def map_ids(data_dir):
     return ids
 
 
-def expected_files(data_dir, skip_audio):
+def expected_files(data_dir, skip_audio, www_dir=None):
     files = list(BUILDER_FILES)
     files.extend(SIDECAR_FILES)
+    files.extend(export_tilesets.expected_files(data_dir, www_dir))
     if not skip_audio:
         files.extend(AUDIO_FILES)
     for map_id in map_ids(data_dir):
@@ -148,11 +154,11 @@ def expected_files(data_dir, skip_audio):
     return files
 
 
-def verify_output(out_dir, data_dir, skip_audio):
+def verify_output(out_dir, data_dir, skip_audio, www_dir=None):
     missing = []
     present = []
     print("== manifest ==")
-    for rel in expected_files(data_dir, skip_audio):
+    for rel in expected_files(data_dir, skip_audio, www_dir):
         path = os.path.join(out_dir, rel)
         if os.path.isfile(path):
             present.append(rel)
@@ -173,7 +179,7 @@ def run_exporter(script, args):
 
 
 def convert(game, out_dir, skip_audio=False, check_only=False):
-    data_dir, _www_dir, audio_root, plugins = resolve_layout(game)
+    data_dir, www_dir, audio_root, plugins = resolve_layout(game)
     os.makedirs(out_dir, exist_ok=True)
     battle_dir = os.path.join(out_dir, "battle")
 
@@ -191,12 +197,13 @@ def convert(game, out_dir, skip_audio=False, check_only=False):
             light_args.extend(["--plugins", plugins])
         run_exporter("export_lights.py", light_args)
         run_exporter("export_animations.py", [data_dir, battle_dir])
+        run_exporter("export_tilesets.py", [data_dir, out_dir, "--www-dir", www_dir])
         if skip_audio:
             print("== export_audio.py skipped ==")
         else:
             run_exporter("export_audio.py", [audio_root, out_dir])
 
-    missing = verify_output(out_dir, data_dir, skip_audio)
+    missing = verify_output(out_dir, data_dir, skip_audio, www_dir)
     if missing:
         raise RuntimeError("missing %d required file(s)" % len(missing))
     print("CONVERT ALL COMPLETE")

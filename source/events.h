@@ -132,6 +132,10 @@ bool eventsGetFlash(int *r, int *g, int *b, int *alpha);
 int  eventsGetShakeX(void);
 bool eventsGetTimer(int *seconds);
 bool eventsSaveEnabled(void);
+// Gather Followers (217): true once per request; main walks the line in.
+bool eventsTakeGatherRequest(void);
+// Change Tileset (282): returns the tileset id once per request, else 0.
+int eventsTakeTilesetRequest(void);
 const char *eventsActorNickname(int actorId);
 // type: 0=none, 1=rain, 2=storm, 3=snow; power: 0..9
 void eventsGetWeather(int *type, int *power);

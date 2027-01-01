@@ -18,6 +18,9 @@ bool scriptExecute(GameState *s, const char *line);
 bool pluginExecute(GameState *s, const char *cmd, uint16_t mapId, uint16_t eventId);
 
 bool scriptDashDisabled(void);
+// Change Player Followers (216). Saved with the other script flags.
+bool scriptFollowersVisible(void);
+void scriptSetFollowersVisible(bool on);
 bool scriptWordWrap(void);
 
 // Lighting / visual plugin state (TerraxLighting + FilterController).

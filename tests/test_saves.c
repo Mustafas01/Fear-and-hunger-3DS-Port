@@ -1,4 +1,4 @@
-// Host tests for SD save versions 1, 2 and 3. All state is invented.
+// Host tests for SD save versions 1, 2, 3 and 4. All state is invented.
 #include "save.h"
 #include "runtime.h"
 #include "script.h"
@@ -9,6 +9,8 @@
 #include <stdint.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
 
 static int fail;
 
@@ -39,19 +41,46 @@ int main(void) {
     AudioSpec bgm = { "testdungeon", 80, 100, 0 };
     audioPlayBgm(&bgm);
 
-    SaveMeta m = { 5, 8, 9, 2, 70, 40 };
-    expect(saveWrite(root, 0, &a, &m), "v3 write failed");
+    SaveMeta m = { 5, 8, 9, 2, 70, 40, 0 };
+    expect(saveWrite(root, 0, &a, &m), "v4 write failed");
 
     SaveMeta n;
     scriptReset();
     audioStopAll();
-    expect(saveRead(root, 0, &b, &n), "v3 read failed");
-    expect(n.mapId == 5 && n.x == 8 && n.y == 9 && n.dir == 2, "v3 meta");
-    expect(runtimeGetSwitch(&b, 7) && runtimeGetVariable(&b, 3) == 42, "v3 switches");
-    expect(b.gold == 15 && b.actors[1].hp == 11, "v3 actor/gold");
-    expect(strcmp(actorBattler(&b, 1), "testbattler") == 0, "v3 battler");
-    expect(scriptDashDisabled(), "v3 plugin state");
-    expect(strcmp(audioCurrentBgm()->name, "testdungeon") == 0, "v3 bgm");
+    expect(saveRead(root, 0, &b, &n), "v4 read failed");
+    expect(n.mapId == 5 && n.x == 8 && n.y == 9 && n.dir == 2, "v4 meta");
+    expect(n.tilesetId == 0, "v4 default tileset");
+    expect(runtimeGetSwitch(&b, 7) && runtimeGetVariable(&b, 3) == 42, "v4 switches");
+    expect(b.gold == 15 && b.actors[1].hp == 11, "v4 actor/gold");
+    expect(strcmp(actorBattler(&b, 1), "testbattler") == 0, "v4 battler");
+    expect(scriptDashDisabled(), "v4 plugin state");
+    expect(strcmp(audioCurrentBgm()->name, "testdungeon") == 0, "v4 bgm");
+
+    // Version 3 files have audio but no tileset tail.
+    {
+        SaveMeta v3meta = { 5, 8, 9, 2, 70, 40, 40 };
+        expect(saveWrite(root, 0, &a, &v3meta), "rewrite for v3 patch");
+        FILE *sf = fopen("/tmp/fh_saves/saves/slot0.sav", "r+b");
+        expect(sf != NULL, "open v4 for v3 patch");
+        if (sf) {
+            uint16_t v3 = 3;
+            long end;
+            fseek(sf, 4, SEEK_SET);
+            fwrite(&v3, 2, 1, sf);
+            fseek(sf, 0, SEEK_END);
+            end = ftell(sf);
+            fclose(sf);
+            expect(end > 4, "v4 save length");
+            if (end > 4) truncate("/tmp/fh_saves/saves/slot0.sav", (off_t)(end - 4));
+        }
+        scriptReset();
+        audioStopAll();
+        memset(&n, 0x5a, sizeof(n));
+        expect(saveRead(root, 0, &b, &n), "v3 read failed");
+        expect(n.mapId == 5 && n.tilesetId == 0, "v3 tileset defaults to map");
+        expect(strcmp(audioCurrentBgm()->name, "testdungeon") == 0, "v3 bgm");
+        expect(saveWrite(root, 0, &a, &m), "restore v4 save");
+    }
 
     // Version 2 files have no audio tail.
     {

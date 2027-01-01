@@ -11,6 +11,7 @@
 #include <string.h>
 
 static bool s_dashDisabled;
+static bool s_followersHidden;
 static bool s_wordWrap = true;
 static bool s_lighting = true;
 static int s_playerRadius = 300;
@@ -66,6 +67,7 @@ static void sanitizeSheet(char *s) {
 
 void scriptReset(void) {
     s_dashDisabled = false;
+    s_followersHidden = false;
     s_wordWrap = true;
     s_lighting = true;
     s_playerRadius = 300;
@@ -84,6 +86,8 @@ void scriptClearChoiceMods(void) {
 }
 
 bool scriptDashDisabled(void) { return s_dashDisabled; }
+bool scriptFollowersVisible(void) { return !s_followersHidden; }
+void scriptSetFollowersVisible(bool on) { s_followersHidden = !on; }
 bool scriptWordWrap(void) { return s_wordWrap; }
 bool scriptLightingActive(void) { return s_lighting; }
 int scriptPlayerLightRadius(void) { return s_playerRadius; }
@@ -295,7 +299,8 @@ bool pluginExecute(GameState *s, const char *cmd, uint16_t mapId, uint16_t event
 void scriptSaveWrite(void *fp) {
     FILE *f = (FILE *)fp;
     uint8_t flags = (uint8_t)((s_dashDisabled ? 1 : 0) | (s_wordWrap ? 2 : 0) |
-                              (s_lighting ? 4 : 0) | (s_flashlight ? 8 : 0));
+                              (s_lighting ? 4 : 0) | (s_flashlight ? 8 : 0) |
+                              (s_followersHidden ? 16 : 0));
     int32_t radius = s_playerRadius, target = s_radiusTarget, flash = s_flashRadius;
     int32_t dark = s_filterDark;
     fwrite(&flags, 1, 1, f);
@@ -321,6 +326,7 @@ bool scriptSaveRead(void *fp, uint16_t version) {
     s_wordWrap = flags & 2;
     s_lighting = flags & 4;
     s_flashlight = flags & 8;
+    s_followersHidden = (flags & 16) != 0;
     s_playerRadius = radius;
     s_radiusTarget = target;
     s_flashRadius = flash;

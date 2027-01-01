@@ -110,7 +110,7 @@ int main(void) {
     if (battleCanEquip(&st, 2, DB_ARMOR, 2)) { printf("guest wore mail\n"); fail = 1; }
 
     mkdir("/tmp/fh_equip_save", 0777);
-    SaveMeta meta = { 1, 2, 3, 0, 90, 80 };
+    SaveMeta meta = { 1, 2, 3, 0, 90, 80, 0 };
     if (!saveWrite("/tmp/fh_equip_save/", 1, &st, &meta)) { printf("equip save write\n"); fail = 1; }
     static GameState loaded;
     SaveMeta got;

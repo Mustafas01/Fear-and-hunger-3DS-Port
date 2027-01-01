@@ -14,7 +14,7 @@ CC="${CC:-gcc}"
 CFLAGS="-Wall -Wextra -Werror -g -fsanitize=address,undefined"
 HOST_SRC="source/events.c source/battle.c source/actors.c source/runtime.c \
 source/gamedata.c source/msgtext.c source/rng.c source/save.c source/script.c \
-source/lights.c source/audio.c"
+source/lights.c source/audio.c source/followers.c source/tileswap.c"
 LIBS="-lm"
 
 fail() {
@@ -83,6 +83,8 @@ compile_run test_common_lazy tests/test_common_lazy.c
 compile_run test_audio tests/test_audio.c
 compile_run test_parity tests/test_parity.c
 compile_run test_parity2 tests/test_parity2.c
+compile_run test_followers tests/test_followers.c
+compile_run test_tileswap tests/test_tileswap.c
 
 echo "== vorbis parse =="
 if ! command -v ffmpeg >/dev/null 2>&1; then
@@ -101,7 +103,7 @@ $CC $CFLAGS -I tests/stub -I source tests/test_texguard.c \
 echo "== 3DS stub syntax =="
 STUB="-I tests/stub -I source"
 for f in source/main.c source/ui.c source/pictures.c source/charsprites.c \
-         source/battlegfx.c; do
+         source/battlegfx.c source/followers.c source/tileswap.c; do
     echo "-- syntax $f"
     $CC -Wall -Wextra -Werror -fsyntax-only $STUB "$f"
 done

@@ -1,11 +1,12 @@
-import os, sys, json, struct, io, re, shutil, subprocess
-from PIL import Image
+import os, sys, json, struct, re
+
+import tileset_convert
 
 # usage: python convert_map.py <game root> <map id> <output folder> [startX startY]
 game   = sys.argv[1]
 map_id = int(sys.argv[2])
 out    = sys.argv[3]
-TS = 24                     # tile size on 3DS (original is 48)
+TS = tileset_convert.TS     # tile size on 3DS (original is 48)
 
 www = os.path.join(game, "www")
 os.makedirs(out, exist_ok=True)
@@ -15,8 +16,6 @@ for fn in os.listdir(out):
     if fn.endswith((".t3x", ".bin", ".png")):
         os.remove(os.path.join(out, fn))
 
-tex3ds = shutil.which("tex3ds") or r"C:\devkitPro\tools\bin\tex3ds.exe"
-
 def jload(*p):
     with open(os.path.join(www, *p), encoding="utf-8") as fh:
         return json.load(fh)
@@ -25,32 +24,16 @@ system = jload("data", "System.json")
 key = bytes.fromhex(system["encryptionKey"])
 
 def load_image(folder, name):
-    base = os.path.join(www, "img", folder, name)
-    if os.path.exists(base + ".rpgmvp"):
-        data = bytearray(open(base + ".rpgmvp", "rb").read())[16:]
-        for i in range(16):
-            data[i] ^= key[i]
-        return Image.open(io.BytesIO(bytes(data))).convert("RGBA")
-    return Image.open(base + ".png").convert("RGBA")
+    return tileset_convert.load_image(www, folder, name, key)
+
 
 def p2(n):
-    p = 1
-    while p < n:
-        p *= 2
-    return p
+    return tileset_convert.p2(n)
+
 
 def to_t3x(img, slot, fmt):
-    w, h = img.size
-    img = img.resize((max(1, w * TS // 48), max(1, h * TS // 48)), Image.BOX)
-    w, h = img.size
-    canvas = Image.new("RGBA", (p2(w), p2(h)), (0, 0, 0, 0))
-    canvas.paste(img, (0, 0))
-    tmp = os.path.join(out, slot + "_tmp.png")
-    canvas.save(tmp)
-    subprocess.run([tex3ds, "-f", fmt, "-o", os.path.join(out, slot + ".t3x"), tmp],
-                   check=True)
-    os.remove(tmp)
-    return w, h
+    return tileset_convert.to_t3x(img, out, slot, fmt)
+
 
 # ---------------------------------------------------------------- map + tilesets
 m = jload("data", "Map%03d.json" % map_id)
@@ -76,9 +59,9 @@ if n_tiles == 0:
     print("WARNING: this map has no tiles (cutscene/event map). Pick another map id.")
 
 # passability flags (8192 entries)
-fl = (list(ts["flags"]) + [0] * 8192)[:8192]
+fl = tileset_convert.tileset_flags(ts)
 with open(os.path.join(out, "flags.bin"), "wb") as f:
-    f.write(struct.pack("<8192H", *fl))
+    f.write(tileset_convert.pack_flags(fl))
 
 # ---------------------------------------------------------------- start position
 def check(x, y, bit):
