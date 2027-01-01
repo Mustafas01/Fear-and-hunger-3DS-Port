@@ -9,6 +9,7 @@
 typedef struct {
     int mapId, x, y, dir;     // dir: 0 down, 1 left, 2 right, 3 up
     int hunger, mind;
+    int tilesetId;            // Change Tileset (282) override, 0 = map's own
 } SaveMeta;
 
 // True if slot 0..FH_SAVE_SLOTS-1 has a readable save.
@@ -23,6 +24,7 @@ bool saveRead(const char *root, int slot, GameState *state, SaveMeta *meta);
 bool saveSelfTest(const char *root);
 
 // Plugin/script runtime is stored after the Milestone 1 actor block (save v2).
-// Active BGM/BGS is stored in save v3. Versions 1 and 2 still load.
+// Active BGM/BGS is stored in save v3. The Change Tileset override is
+// stored in save v4. Older versions still load.
 
 #endif

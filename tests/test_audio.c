@@ -118,7 +118,7 @@ int main(void) {
     audioPlayBgm(&bgm);
     audioPlayBgs(&bgs);
     audioSaveBgm();
-    SaveMeta meta = { 3, 4, 5, 1, 90, 80 };
+    SaveMeta meta = { 3, 4, 5, 1, 90, 80, 0 };
     if (!saveWrite("/tmp/fh_audio_save/", 0, &st, &meta)) { printf("save write\n"); fail = 1; }
     audioStopAll();
     static GameState loaded;

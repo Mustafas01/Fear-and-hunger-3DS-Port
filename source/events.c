@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "events.h"
+#include "followers.h"
 #include "msgtext.h"
 #include "rng.h"
 #include "actors.h"
@@ -885,7 +886,7 @@ typedef struct {
     bool branch[FH_MAX_INDENT];  // last If result per indent
 } Frame;
 
-enum { W_NONE, W_FRAMES, W_MESSAGE, W_BATTLE, W_TRANSFER, W_ROUTE, W_NAME, W_SAVE };
+enum { W_NONE, W_FRAMES, W_MESSAGE, W_BATTLE, W_TRANSFER, W_ROUTE, W_NAME, W_SAVE, W_GATHER };
 
 // One interpreter = one call stack + wait state. The main interpreter runs
 // action/touch/autorun events (and freezes the player); every parallel map
@@ -959,6 +960,8 @@ static int s_shakeX;
 static bool s_timerActive;
 static int s_timerFrames;
 static bool s_saveEnabled = true;
+static bool s_gatherRequest;
+static int s_tilesetRequest;
 static char s_actorNick[FH_MAX_ACTORS + 1][32];
 static int  s_weatherType, s_weatherTargetType;
 static float s_weatherPower, s_weatherTargetPower;
@@ -1023,6 +1026,16 @@ bool eventsGetTimer(int *seconds) {
     return true;
 }
 bool eventsSaveEnabled(void) { return s_saveEnabled; }
+int eventsTakeTilesetRequest(void) {
+    int r = s_tilesetRequest;
+    s_tilesetRequest = 0;
+    return r;
+}
+bool eventsTakeGatherRequest(void) {
+    bool r = s_gatherRequest;
+    s_gatherRequest = false;
+    return r;
+}
 const char *eventsActorNickname(int actorId) {
     if (actorId < 1 || actorId > FH_MAX_ACTORS) return "";
     return s_actorNick[actorId];
@@ -1343,6 +1356,8 @@ void eventsReset(void) {
     s_scrollX = s_scrollY = 0.0f;
     s_scrollDir = s_scrollLeft = 0;
     s_scrollSpeed = 0.0f;
+    s_gatherRequest = false;
+    s_tilesetRequest = 0;
     s_gameOver = s_toTitle = false;
     s_gameOverWho[0] = '\0';
     s_gabText[0] = '\0';
@@ -1945,6 +1960,18 @@ static void step(GameState *s) {
     case 134:     // Change Save Access [0=disable / 1=enable]
         if (c->paramCount >= 1) s_saveEnabled = (c->params[0] != 0);
         break;
+    case 282:     // Change Tileset [tilesetId]; main swaps it before drawing
+        if (c->paramCount >= 1 && c->params[0] > 0) s_tilesetRequest = c->params[0];
+        break;
+    case 216:     // Change Player Followers [0=show / 1=hide]
+        if (c->paramCount >= 1) scriptSetFollowersVisible(c->params[0] == 0);
+        break;
+    case 217:     // Gather Followers: wait until the line is on the player (MV)
+        if (!eventsBattleBusy()) {
+            s_gatherRequest = true;
+            I->wait = W_GATHER;
+        }
+        break;
     case 135:     // Change Menu Access [0=disable / 1=enable]
         if (c->paramCount >= 1) s_menuEnabled = (c->params[0] != 0);
         break;
@@ -2226,6 +2253,10 @@ static void interpUpdate(Interp *in, GameState *s) {
     }
     if (I->wait == W_FRAMES) {
         if (--I->waitFrames > 0) return;
+        I->wait = W_NONE;
+    }
+    if (I->wait == W_GATHER) {
+        if (s_gatherRequest || !followersGathered()) return;
         I->wait = W_NONE;
     }
     if (I->wait == W_MESSAGE) {

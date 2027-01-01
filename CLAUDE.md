@@ -47,6 +47,7 @@ Game_Character, Game_Action, BattleManager, Game_Troop).
 - PC scripts: `build_world.py` (imports `build_events.py`), `build_battle.py`,
   `build_pictures.py`, `build_title.py`, `export_traits.py`, `export_lights.py`,
   `export_equips.py`, `export_common.py`, `export_audio.py`, `export_animations.py`,
+  `export_tilesets.py`,
   `convert_all.py` (full pipeline: world, battle, pictures, title, then sidecars),
   `fh_scope.py` (feature-usage report), `cia/build_cia.sh`, `cia/serve_cia.py`.
   Conversion needs Python 3.8+ and Pillow. `tex3ds` is used when present.

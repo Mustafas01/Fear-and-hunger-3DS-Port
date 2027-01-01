@@ -157,7 +157,7 @@ int main(void) {
     actorSetMaxHp(&st, 1, 55);
     pluginExecute(&st, "DisableDashing", 1, 1);
     pluginExecute(&st, "Light on 4", 1, 1);
-    SaveMeta meta = { 2, 3, 4, 1, 80, 60 };
+    SaveMeta meta = { 2, 3, 4, 1, 80, 60, 0 };
     if (!saveWrite("/tmp/fh_save_m2/", 0, &st, &meta)) { printf("save write\n"); fail = 1; }
     static GameState loaded;
     SaveMeta got;

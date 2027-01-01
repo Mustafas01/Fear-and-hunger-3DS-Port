@@ -11,7 +11,7 @@
 #include <sys/stat.h>
 
 #define SAVE_MAGIC "FHSV"
-#define SAVE_VERSION 3
+#define SAVE_VERSION 4
 
 static void slotPath(char *out, size_t n, const char *root, int slot) {
     snprintf(out, n, "%ssaves/slot%d.sav", root, slot);
@@ -120,6 +120,8 @@ bool saveWrite(const char *root, int slot, const GameState *state, const SaveMet
         ok = writeActor(f, &state->actors[id]);
     if (ok) scriptSaveWrite(f);
     if (ok) audioSaveWrite(f);
+    int32_t tileset = meta->tilesetId;
+    if (ok) ok = wr(f, &tileset, 4);
 
     fclose(f);
     return ok;
@@ -168,6 +170,8 @@ bool saveRead(const char *root, int slot, GameState *state, SaveMeta *meta) {
         ok = readActor(f, &state->actors[id], ver);
     if (ok) ok = scriptSaveRead(f, ver);
     if (ok) ok = audioSaveRead(f, ver);
+    int32_t tileset = 0;
+    if (ok && ver >= 4) ok = rd(f, &tileset, 4);
 
     fclose(f);
     if (!ok) return false;
@@ -177,6 +181,7 @@ bool saveRead(const char *root, int slot, GameState *state, SaveMeta *meta) {
     meta->dir = dir;
     meta->hunger = hunger;
     meta->mind = mind;
+    meta->tilesetId = tileset;
     return true;
 }
 
@@ -211,7 +216,7 @@ bool saveSelfTest(const char *root) {
     a.actors[1].exp = 20;
     a.actors[1].equips[0] = 2;
     a.actors[1].equipsSet = true;
-    SaveMeta m = { 5, 8, 9, 2, 70, 40 };
+    SaveMeta m = { 5, 8, 9, 2, 70, 40, 0 };
     if (!saveWrite(root, 0, &a, &m)) return false;
     SaveMeta n;
     if (!saveRead(root, 0, &b, &n)) return false;

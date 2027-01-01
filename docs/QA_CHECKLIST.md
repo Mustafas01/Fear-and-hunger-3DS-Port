@@ -63,6 +63,15 @@ run in 124 MB mode (`APP_SYSTEM_MODE_EXT=124MB`) at 804 MHz with L2 cache on.
 - [ ] Change Save Access blocks START save (and Left/Right from save to load) while Load remains available
 - [ ] Break Loop with no enclosing loop exits event processing instead of running later commands
 
+## MV parity batch 3
+
+- [ ] With a party of two or more, the other members walk in a line behind the leader and stay stacked after a transfer or load
+- [ ] Change Player Followers (216) hides the line, then shows it again; the hide/show state survives save and load
+- [ ] Gather Followers (217) walks everyone onto the player tile and the event waits until they arrive
+- [ ] Change Tileset (282) swaps the map sheets and passability; walking and collision match the new tileset
+- [ ] After a Change Tileset, START save / load restores the swapped tileset; a map transfer restores the destination map's own tileset
+- [ ] Saves from older slots (v1 / v2 / v3) still load after this build
+
 ## Old 3DS memory / texture stress
 
 - [ ] Cutscene picture thrashing: Show Picture many ids in a row; no crash, later pictures still appear

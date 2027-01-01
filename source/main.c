@@ -5,6 +5,8 @@
 #include <string.h>
 #include "rng.h"
 #include "events.h"
+#include "followers.h"
+#include "tileswap.h"
 #include "runtime.h"
 #include "survival.h"
 #include "loot.h"
@@ -138,6 +140,10 @@ static bool loadPlayer(void) {
 // Loads tileset sheets 0..8 for the current map. World mode reads the sheet
 // names from sheets.txt and the textures from DIR "tilesets/"; the old
 // single-map setup uses the fixed files next to map.bin. Returns count.
+static int loadSheetsNamed(bool world, char names[NSHEETS - 1][64],
+                           const char *const *legacy);
+static int curTileset;   // Change Tileset (282) override; 0 = the map's own
+
 static int loadTileSheets(bool world) {
     static const char *legacy[NSHEETS - 1] = {
         "a5.t3x", "b.t3x", "c.t3x", "d.t3x", "e.t3x",
@@ -154,7 +160,13 @@ static int loadTileSheets(bool world) {
             if (fscanf(f, "%63s", names[i]) != 1) break;
         if (f) fclose(f);
     }
+    return loadSheetsNamed(world, names, legacy);
+}
 
+// Frees sheets 0..8 before loading the new ones, so an Old 3DS never holds
+// two tilesets' textures at once. Called between frames.
+static int loadSheetsNamed(bool world, char names[NSHEETS - 1][64],
+                           const char *const *legacy) {
     int loaded = 0;
     for (int i = 0; i < NSHEETS - 1; i++) {
         if (sheets[i]) {
@@ -174,6 +186,19 @@ static int loadTileSheets(bool world) {
     return loaded;
 }
 
+// Change Tileset (282): swap passability and sheets to tileset `id`.
+// Keeps the current tileset (and logs once) if the files aren't converted.
+static bool applyTileset(int id) {
+    static char names[NSHEETS - 1][64];
+    if (!tileswapRead(DIR, id, flags, names)) {
+        uiLog("tileset %d missing (rerun convert_all.py)", id);
+        return false;
+    }
+    loadSheetsNamed(true, names, NULL);
+    curTileset = id;
+    return true;
+}
+
 // World mode: switch to maps/MapNNN. Returns false if that map isn't on SD.
 static bool loadWorldMap(int id) {
     char base[96];
@@ -187,6 +212,7 @@ static bool loadWorldMap(int id) {
     snprintf(mapBase, sizeof(mapBase), "%s", base);
     if (!loadMap() || !loadFlags()) return false;
     loadTileSheets(true);
+    curTileset = 0;          // MV: a transfer restores the map's own tileset
     snprintf(path, sizeof(path), "%sevents_compiled.bin", base);
     eventsLoadMap(path);
     curMapId = id;
@@ -455,33 +481,36 @@ static bool eventPass(int x, int y, int dir03) {
 // The party leader, drawn with their own (current) sprite; falls back to
 // the build-time player.t3x if that sheet isn't available.
 static GameState *s_gsPtr;
-static void drawHero(float sx, float sy, int dir, int pattern) {
-    if (eventsPlayerTransparent()) return;
-    int leader = runtimePartyLeader(s_gsPtr), index = 0;
-    const char *sheet = leader ? actorSprite(s_gsPtr, leader, &index) : "";
-    if (sheet && sheet[0]) charspritesDraw(sheet, index, dir, pattern, sx, sy, TS);
-    else drawPlayer(sx, sy, dir, pattern);
+// The player and visible followers, in drawing order (top to bottom).
+typedef struct { int actorId; float x, y; int dir, pattern; bool leader; } PartyChar;
+
+static void drawPartyChar(const PartyChar *pc, float sx, float sy) {
+    if (eventsPlayerTransparent()) return;   // followers copy the player's
+    int index = 0;
+    const char *sheet = pc->actorId ? actorSprite(s_gsPtr, pc->actorId, &index) : "";
+    if (sheet && sheet[0]) charspritesDraw(sheet, index, pc->dir, pc->pattern, sx, sy, TS);
+    else if (pc->leader) drawPlayer(sx, sy, pc->dir, pc->pattern);
 }
 
 // Draws map events of one priority (0 below, 1 same level, 2 above).
 // For priority 1 the player is drawn in y order among them.
 static void drawEvents(const EventSprite *sp, int n, int priority, int camX, int camY,
-                       bool withPlayer, int ppx, int ppy, int pdir, int ppat) {
-    bool playerDone = !withPlayer;
+                       const PartyChar *pc, int npc) {
+    int k = 0;
     for (int i = 0; i < n; i++) {
         const EventSprite *e = &sp[i];
         if (e->priority != priority) continue;
         float sx = e->x * TS - camX, sy = e->y * TS - camY;
         if (sx < -2 * TS || sy < -3 * TS || sx > 400 + TS || sy > 240 + 2 * TS) continue;
-        // Player goes before the first event standing lower on screen.
-        if (!playerDone && sy > ppy - camY) {
-            drawHero(ppx - camX, ppy - camY, pdir, ppat);
-            playerDone = true;
+        // Party members go before the first event standing lower on screen.
+        while (k < npc && sy > pc[k].y - camY) {
+            drawPartyChar(&pc[k], pc[k].x - camX, pc[k].y - camY);
+            k++;
         }
         if (e->tileId > 0) drawTile((u16)e->tileId, sx, sy, (flags[e->tileId] & 0x10) != 0);
         else charspritesDraw(e->img, e->index, e->dir, e->pattern, sx, sy, TS);
     }
-    if (!playerDone) drawHero(ppx - camX, ppy - camY, pdir, ppat);
+    for (; k < npc; k++) drawPartyChar(&pc[k], pc[k].x - camX, pc[k].y - camY);
 }
 
 int main(void) {
@@ -700,7 +729,7 @@ int main(void) {
                 saveUi = 0;
             } else if (down & KEY_A) {
                 if (saveUi == 1) {
-                    SaveMeta meta = { curMapId, px, py, dir, survivalGetHunger(), survivalGetMind() };
+                    SaveMeta meta = { curMapId, px, py, dir, survivalGetHunger(), survivalGetMind(), curTileset };
                     if (saveWrite(DIR, saveCursor, &gameState, &meta)) {
                         audioPlaySystemSe(SE_SAVE);
                         snprintf(saveStatus, sizeof(saveStatus), "Saved slot %d", saveCursor + 1);
@@ -714,7 +743,9 @@ int main(void) {
                         survivalSet(meta.hunger, meta.mind);
                         eventsReset();
                         if (world) loadWorldMap(meta.mapId);
+                        if (world && meta.tilesetId > 0) applyTileset(meta.tilesetId);
                         px = meta.x; py = meta.y; dir = meta.dir;
+                        followersSync(px, py, dir);
                         moving = 0; inCombat = false; gameOver = false; uiMode = 0;
                         onTitle = false;
                         saveUi = 0;
@@ -757,6 +788,7 @@ int main(void) {
                     px = world ? startX : okPlayer ? pl.startX : mapW / 2;
                     py = world ? startY : okPlayer ? pl.startY : mapH / 2;
                     dir = 0;
+                    followersSync(px, py, dir);
                     moving = 0;
                     inCombat = false;
                     eventBattle = false;
@@ -835,6 +867,7 @@ int main(void) {
                         mcount = 0;
                         mdir = d;
                         mtotal = ((held & KEY_B) && !scriptDashDisabled()) ? 8 : 16;
+                        followersLeaderMove(px + DX[d], py + DY[d], d, mtotal);
                     }
                 }
             }
@@ -1166,6 +1199,24 @@ int main(void) {
         if (!inCombat && uiMode == 0 && !gameOver)
             eventsCheckAutorun(&gameState);
 
+        // Followers: catch player moves made by events (move routes, Set
+        // Event Location) and Gather Followers requests.
+        if (!moving) {
+            int lx, ly;
+            followersLeader(&lx, &ly);
+            int ddx = px - lx, ddy = py - ly;
+            if ((ddx || ddy) && abs(ddx) + abs(ddy) == 1)
+                followersLeaderMove(px, py, dir, 16);
+            else if (ddx || ddy)
+                followersSync(px, py, dir);
+        }
+        if (eventsTakeGatherRequest()) followersGather(16);
+        {
+            int ts = eventsTakeTilesetRequest();
+            if (ts > 0 && world && ts != curTileset) applyTileset(ts);
+        }
+        followersUpdate();
+
         {
             int troop; bool canEsc, canLose;
             if (!inCombat && eventsPendingBattle(&troop, &canEsc, &canLose)) {
@@ -1221,6 +1272,7 @@ int main(void) {
                     else if (td == 4) dir = 1;
                     else if (td == 6) dir = 2;
                     else if (td == 8) dir = 3;
+                    followersSync(px, py, dir);
                     eventsTransferDone();
                 } else {
                     // In the real game this event ends because the map
@@ -1394,11 +1446,44 @@ int main(void) {
                     sprites[j] = sprites[j - 1];
                     sprites[j - 1] = t;
                 }
-            drawEvents(sprites, ns, 0, camX, camY, false, 0, 0, 0, 0);
-            drawEvents(sprites, ns, 1, camX, camY, true, ppx, ppy, dir, pattern);
+            // Back of the line first so the player is on top when stacked.
+            PartyChar party[FOLLOWERS_MAX + 1];
+            int np = 0;
+            if (scriptFollowersVisible()) {
+                for (int i = FOLLOWERS_MAX - 1; i >= 0; i--) {
+                    if (i + 1 >= gameState.partyCount) continue;
+                    float fx, fy;
+                    int fd, fw;
+                    bool fm = followersPose(i, &fx, &fy, &fd, &fw);
+                    PartyChar *q = &party[np++];
+                    q->actorId = gameState.partyOrder[i + 1];
+                    q->x = fx * TS;
+                    q->y = fy * TS;
+                    q->dir = fd;
+                    q->pattern = fm ? WS[(fw / 6) % 4] : 1;
+                    q->leader = false;
+                }
+            }
+            {
+                PartyChar *q = &party[np++];
+                q->actorId = runtimePartyLeader(&gameState);
+                q->x = (float)ppx;
+                q->y = (float)ppy;
+                q->dir = dir;
+                q->pattern = pattern;
+                q->leader = true;
+            }
+            for (int i = 1; i < np; i++)       // stable: ties keep line order
+                for (int j = i; j > 0 && party[j].y < party[j - 1].y; j--) {
+                    PartyChar t = party[j];
+                    party[j] = party[j - 1];
+                    party[j - 1] = t;
+                }
+            drawEvents(sprites, ns, 0, camX, camY, NULL, 0);
+            drawEvents(sprites, ns, 1, camX, camY, party, np);
 
             drawLayers(camX, camY, 1);
-            drawEvents(sprites, ns, 2, camX, camY, false, 0, 0, 0, 0);
+            drawEvents(sprites, ns, 2, camX, camY, NULL, 0);
 
             // Event pictures sit above the map, below the screen tint.
             picturesDraw(camX, camY, px, py, mapW, mapH);
